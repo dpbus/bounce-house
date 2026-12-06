@@ -8,6 +8,7 @@ use crate::mixer::Mixer;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::template::{self, Template};
+use crate::timeline::{MergeDirection, Take};
 use crate::transport::{RecordingError, Transport};
 
 pub struct App {
@@ -105,9 +106,24 @@ impl App {
         let Some(name) = normalized_take_name(name) else {
             return;
         };
-        let Some(take) = self.session.create_take(segment, name) else {
-            return;
-        };
+        if let Some(take) = self.session.create_take(segment, name) {
+            self.dispatch_bounce(take);
+        }
+    }
+
+    /// Merges a segment into its neighbour and bounces the merged take,
+    /// if the merge produced one.
+    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) {
+        if let Some(take) = self
+            .session
+            .merge_segments(source, target)
+            .and_then(|m| m.merged)
+        {
+            self.dispatch_bounce(take);
+        }
+    }
+
+    fn dispatch_bounce(&self, take: Take) {
         let job = BounceJob {
             take,
             sample_rate: self.session.sample_rate(),

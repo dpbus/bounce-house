@@ -8,7 +8,7 @@ use crate::bounce::BounceEvent;
 use crate::channel::Channel;
 use crate::paths;
 use crate::settings::Settings;
-use crate::timeline::{BounceStatus, Take, Timeline};
+use crate::timeline::{BounceStatus, Merge, MergeDirection, Take, Timeline};
 use crate::track::Track;
 use crate::units::SampleRate;
 
@@ -120,6 +120,18 @@ impl Session {
         true
     }
 
+    /// Merges a segment into its neighbour. Finished bounces of the
+    /// replaced takes are deleted now; in-flight ones are deleted when
+    /// their Done event finds the take gone.
+    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
+        let merge = self.timeline.merge_segments(source, target)?;
+        for path in merge.removed.iter().filter_map(|t| t.bounce_path.as_ref()) {
+            let _ = std::fs::remove_file(path);
+        }
+        self.persist();
+        Some(merge)
+    }
+
     /// Renames a finished bounce's MP3 to match its take's name. On
     /// failure the take keeps pointing at the old file.
     fn sync_bounce_filename(&mut self, take_id: Uuid) {
@@ -147,6 +159,11 @@ impl Session {
                     .set_bounce_status(take_id, BounceStatus::Bouncing);
             }
             BounceEvent::Done { path, name } => {
+                if self.timeline.take(take_id).is_none() {
+                    // Merged away mid-bounce, so this audio is stale.
+                    let _ = std::fs::remove_file(&path);
+                    return;
+                }
                 self.timeline.set_bounce_path(take_id, path);
                 self.timeline.set_bounce_status(take_id, BounceStatus::Done);
                 let renamed_mid_bounce =
@@ -492,6 +509,11 @@ mod tests {
         session.rename_take(take_id, "Chorus".into());
         assert!(toml.exists(), "rename_take should write");
 
+        session.drop_marker(60_000);
+        std::fs::remove_file(&toml).unwrap();
+        session.merge_segments(1, MergeDirection::Above);
+        assert!(toml.exists(), "merge_segments should write");
+
         // Need an unbound marker before delete_last_marker can act.
         session.drop_marker(72_000);
         std::fs::remove_file(&toml).unwrap();
@@ -603,5 +625,53 @@ mod tests {
 
         assert_eq!(bounce_path_of(&session, take_id), path);
         assert!(path.exists());
+    }
+
+    #[test]
+    fn merge_deletes_finished_bounce_of_replaced_take() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: path.clone(),
+                name: "Verse".into(),
+            },
+        );
+        session.drop_marker(96_000);
+
+        let merged = session
+            .merge_segments(1, MergeDirection::Above)
+            .and_then(|m| m.merged)
+            .expect("merged take");
+
+        assert!(!path.exists(), "stale bounce should be deleted");
+        assert_eq!(merged.name, "Verse");
+        assert_eq!(merged.end_sample, 96_000);
+    }
+
+    #[test]
+    fn done_for_merged_away_take_deletes_stale_file() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(take_id, BounceEvent::Started);
+        session.drop_marker(96_000);
+
+        session.merge_segments(1, MergeDirection::Above);
+        assert!(path.exists(), "in-flight bounce must not be touched");
+
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: path.clone(),
+                name: "Verse".into(),
+            },
+        );
+
+        assert!(!path.exists(), "stale bounce should be deleted on Done");
+        let takes = session.timeline().takes();
+        assert_eq!(takes.len(), 1);
+        assert_ne!(takes[0].id, take_id);
+        assert!(takes[0].bounce_path.is_none());
     }
 }
