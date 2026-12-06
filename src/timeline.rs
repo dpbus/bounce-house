@@ -146,6 +146,21 @@ impl Timeline {
         Some(&self.takes[at])
     }
 
+    pub fn take(&self, take_id: Uuid) -> Option<&Take> {
+        self.takes.iter().find(|t| t.id == take_id)
+    }
+
+    /// Returns false if the take doesn't exist or already has `name`.
+    pub fn rename_take(&mut self, take_id: Uuid, name: String) -> bool {
+        match self.takes.iter_mut().find(|t| t.id == take_id) {
+            Some(take) if take.name != name => {
+                take.name = name;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn set_bounce_status(&mut self, take_id: Uuid, status: BounceStatus) -> bool {
         if let Some(take) = self.takes.iter_mut().find(|t| t.id == take_id) {
             take.bounce_status = status;
@@ -355,6 +370,28 @@ mod tests {
 
         let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn rename_take_updates_name() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        let id = t.create_take("v1".into()).unwrap().id;
+
+        assert!(t.rename_take(id, "Chorus".into()));
+        assert_eq!(t.take(id).unwrap().name, "Chorus");
+    }
+
+    #[test]
+    fn rename_take_rejects_unknown_id_and_unchanged_name() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        let id = t.create_take("v1".into()).unwrap().id;
+
+        assert!(!t.rename_take(Uuid::new_v4(), "x".into()));
+        assert!(!t.rename_take(id, "v1".into()));
     }
 
     #[test]

@@ -45,7 +45,12 @@ pub struct BounceJob {
 
 pub enum BounceEvent {
     Started,
-    Done(PathBuf),
+    /// `name` is the take name the file was written under, so a rename
+    /// that lands mid-bounce can be reconciled afterwards.
+    Done {
+        path: PathBuf,
+        name: String,
+    },
     Failed,
 }
 
@@ -90,7 +95,10 @@ fn worker_loop(jobs: Receiver<BounceJob>, updates: Sender<BounceUpdate>) {
         });
 
         let event = match bounce_take(&job) {
-            Ok(path) => BounceEvent::Done(path),
+            Ok(path) => BounceEvent::Done {
+                path,
+                name: job.take.name.clone(),
+            },
             Err(_) => BounceEvent::Failed,
         };
         let _ = updates.send(BounceUpdate {
@@ -126,6 +134,7 @@ fn bounce_take(job: &BounceJob) -> Result<PathBuf, String> {
         &job.bounces_dir,
         job.filename_prefix.as_deref(),
         &job.take.name,
+        None,
     );
     let mut out_file =
         File::create(&path).map_err(|e| format!("create {}: {}", path.display(), e))?;

@@ -109,15 +109,51 @@ impl Session {
         Some(take)
     }
 
+    /// Renames the take, and its MP3 if the bounce has finished. A bounce
+    /// still in flight gets its file renamed when its Done event lands.
+    pub fn rename_take(&mut self, take_id: Uuid, name: String) -> bool {
+        if !self.timeline.rename_take(take_id, name) {
+            return false;
+        }
+        self.sync_bounce_filename(take_id);
+        self.persist();
+        true
+    }
+
+    /// Renames a finished bounce's MP3 to match its take's name. On
+    /// failure the take keeps pointing at the old file.
+    fn sync_bounce_filename(&mut self, take_id: Uuid) {
+        let Some(take) = self.timeline.take(take_id) else {
+            return;
+        };
+        let (BounceStatus::Done, Some(from)) = (take.bounce_status, &take.bounce_path) else {
+            return;
+        };
+        let to = paths::unique_mp3_path(
+            &self.bounces_dir,
+            self.bounces_filename_prefix.as_deref(),
+            &take.name,
+            Some(from),
+        );
+        if std::fs::rename(from, &to).is_ok() {
+            self.timeline.set_bounce_path(take_id, to);
+        }
+    }
+
     pub fn apply_bounce_event(&mut self, take_id: Uuid, event: BounceEvent) {
         match event {
             BounceEvent::Started => {
                 self.timeline
                     .set_bounce_status(take_id, BounceStatus::Bouncing);
             }
-            BounceEvent::Done(path) => {
+            BounceEvent::Done { path, name } => {
                 self.timeline.set_bounce_path(take_id, path);
                 self.timeline.set_bounce_status(take_id, BounceStatus::Done);
+                let renamed_mid_bounce =
+                    self.timeline.take(take_id).is_some_and(|t| t.name != name);
+                if renamed_mid_bounce {
+                    self.sync_bounce_filename(take_id);
+                }
             }
             BounceEvent::Failed => {
                 self.timeline
@@ -443,8 +479,18 @@ mod tests {
         assert!(toml.exists(), "apply_bounce_event(Started) should write");
 
         std::fs::remove_file(&toml).unwrap();
-        session.apply_bounce_event(take_id, BounceEvent::Done(PathBuf::from("/tmp/v.mp3")));
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: PathBuf::from("/tmp/v.mp3"),
+                name: "Verse".into(),
+            },
+        );
         assert!(toml.exists(), "apply_bounce_event(Done) should write");
+
+        std::fs::remove_file(&toml).unwrap();
+        session.rename_take(take_id, "Chorus".into());
+        assert!(toml.exists(), "rename_take should write");
 
         // Need an unbound marker before delete_last_marker can act.
         session.drop_marker(72_000);
@@ -455,5 +501,107 @@ mod tests {
         std::fs::remove_file(&toml).unwrap();
         session.stop_recording(96_000);
         assert!(toml.exists(), "stop_recording should write");
+    }
+
+    /// A recording with one "Verse" take whose bounce has been written
+    /// to a real file in the session's bounces dir.
+    fn session_with_bounced_take(dir: &std::path::Path) -> (Session, Uuid, PathBuf) {
+        let mut session = populated_session_in(dir);
+        session.drop_marker(48_000);
+        let take_id = session.create_take("Verse".into()).expect("take").id;
+        std::fs::create_dir_all(&session.bounces_dir).unwrap();
+        let path = session.bounces_dir.join("Verse.mp3");
+        std::fs::write(&path, b"mp3").unwrap();
+        (session, take_id, path)
+    }
+
+    fn bounce_path_of(session: &Session, take_id: Uuid) -> PathBuf {
+        session
+            .timeline()
+            .take(take_id)
+            .unwrap()
+            .bounce_path
+            .clone()
+            .unwrap()
+    }
+
+    #[test]
+    fn rename_to_the_same_filename_keeps_the_bounce_name() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: path.clone(),
+                name: "Verse".into(),
+            },
+        );
+
+        assert!(session.rename_take(take_id, "Verse ".into()));
+        assert_eq!(bounce_path_of(&session, take_id), path);
+
+        assert!(session.rename_take(take_id, "VERSE".into()));
+        let after = bounce_path_of(&session, take_id);
+        assert!(after.exists());
+        assert_eq!(after.file_name().unwrap().to_string_lossy(), "VERSE.mp3");
+    }
+
+    #[test]
+    fn rename_take_moves_finished_bounce() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, old_path) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: old_path.clone(),
+                name: "Verse".into(),
+            },
+        );
+
+        assert!(session.rename_take(take_id, "Chorus".into()));
+
+        let new_path = bounce_path_of(&session, take_id);
+        assert_eq!(new_path, session.bounces_dir.join("Chorus.mp3"));
+        assert!(new_path.exists());
+        assert!(!old_path.exists());
+    }
+
+    #[test]
+    fn rename_during_bounce_moves_file_when_done_lands() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, old_path) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(take_id, BounceEvent::Started);
+
+        assert!(session.rename_take(take_id, "Chorus".into()));
+        assert!(old_path.exists(), "in-flight bounce must not be touched");
+
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: old_path.clone(),
+                name: "Verse".into(),
+            },
+        );
+
+        let new_path = bounce_path_of(&session, take_id);
+        assert_eq!(new_path, session.bounces_dir.join("Chorus.mp3"));
+        assert!(new_path.exists());
+        assert!(!old_path.exists());
+    }
+
+    #[test]
+    fn done_without_rename_leaves_file_in_place() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path: path.clone(),
+                name: "Verse".into(),
+            },
+        );
+
+        assert_eq!(bounce_path_of(&session, take_id), path);
+        assert!(path.exists());
     }
 }
