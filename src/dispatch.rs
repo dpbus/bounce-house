@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::app::{App, AppError};
 use crate::template::Template;
+use crate::timeline::MergeDirection;
 
 pub enum Action {
     StartRecording,
@@ -12,8 +13,18 @@ pub enum Action {
     TogglePlayback,
     DropMarker,
     DeleteLastMarker,
-    CreateTake { segment: usize, name: String },
-    RenameTake { take_id: Uuid, name: String },
+    CreateTake {
+        segment: usize,
+        name: String,
+    },
+    RenameTake {
+        take_id: Uuid,
+        name: String,
+    },
+    MergeSegments {
+        source: usize,
+        target: MergeDirection,
+    },
     SaveTemplate(String),
     LoadTemplate(Template),
     ToggleArmed(u16),
@@ -49,6 +60,7 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), DispatchError> {
         Action::DeleteLastMarker => app.delete_last_marker(),
         Action::CreateTake { segment, name } => app.create_take(segment, &name),
         Action::RenameTake { take_id, name } => app.rename_take(take_id, &name),
+        Action::MergeSegments { source, target } => app.merge_segments(source, target),
         Action::SaveTemplate(name) => app.save_template(&name)?,
         Action::LoadTemplate(template) => app.load_template(&template),
         Action::ToggleArmed(channel) => app.toggle_armed(channel),

@@ -57,6 +57,7 @@ cargo run --release
 | Naming | `Enter` / `Esc` | Save / cancel |
 | Takes list | `↑↓` / `j`/`k` | Move cursor |
 | Takes list | `Enter` | Name or rename the selected segment |
+| Takes list | `M` then `↑`/`↓`, `Enter` | Merge the selected segment into the one above or below |
 | Takes list | `Esc` / `L` | Close |
 | Channel picker | `↑↓` / `j`/`k` | Move cursor |
 | Channel picker | `Space` | Toggle armed |

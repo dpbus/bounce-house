@@ -6,34 +6,47 @@ use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::App;
 use crate::dispatch::{Action, fire};
-use crate::timeline::{Take, Timeline};
+use crate::timeline::{MergeDirection, MergePlan, Take, Timeline};
 use crate::ui::ModalOutcome;
 use crate::ui::text_input::TextInput;
 use crate::ui::view::View;
 use crate::ui::widgets::{
-    bounce_status_span, dim_status, input_with_cursor, key_hint, mmss, modal, take_color,
-    truncate_with_ellipsis,
+    bounce_status_span, dim_status, input_with_cursor, key_hint, key_hint_when, mmss, modal,
+    take_color, truncate_with_ellipsis,
 };
 
 /// Fits "112:30 – 115:02", long enough for a multi-hour practice.
 const SPAN_WIDTH: usize = 15;
-const NAME_WIDTH: usize = 22;
+const NAME_WIDTH: usize = 26;
+/// Take names quoted in the merge message line.
+const MESSAGE_NAME_WIDTH: usize = 14;
 const H_MARGIN: u16 = 4;
 const V_MARGIN: u16 = 2;
 // pointer(2) + glyph(2) + span + gap(2) + name + gap(2) + status(1)
 const ROW_WIDTH: u16 = 2 + 2 + SPAN_WIDTH as u16 + 2 + NAME_WIDTH as u16 + 2 + 1;
 const CONTENT_WIDTH: u16 = ROW_WIDTH + H_MARGIN * 2;
 const MAX_VISIBLE_ROWS: u16 = 16;
-// margins + gap + hints
-const CHROME_ROWS: u16 = V_MARGIN * 2 + 1 + 1;
+// margins + gap + message + hints
+const CHROME_ROWS: u16 = V_MARGIN * 2 + 1 + 1 + 1;
 
 /// Every segment of the recording, named or not. Lets you name any
-/// segment and rename existing takes, during or after recording.
+/// segment, rename takes, and merge a segment into its neighbour,
+/// during or after recording.
 pub struct TakesModal {
     cursor: usize,
     /// `Cell` so `draw(&self)` can persist the list's scroll position.
     scroll_offset: Cell<usize>,
-    editing: Option<TextInput>,
+    mode: Mode,
+}
+
+enum Mode {
+    Browse,
+    Editing(TextInput),
+    /// Merging the cursor's segment. `target` stays unset until ↑ or ↓
+    /// picks a neighbour; once set, the list previews the result.
+    Merging {
+        target: Option<MergeDirection>,
+    },
 }
 
 /// A segment and the take naming it, if any.
@@ -48,33 +61,36 @@ impl TakesModal {
         Self {
             cursor: initial_cursor(&segment_rows(timeline)),
             scroll_offset: Cell::new(0),
-            editing: None,
+            mode: Mode::Browse,
         }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, app: &mut App, _view: &mut View) -> ModalOutcome {
-        if self.editing.is_some() {
-            return self.handle_edit_key(key, app);
+        match self.mode {
+            Mode::Browse => self.handle_browse_key(key, app),
+            Mode::Editing(_) => self.handle_edit_key(key, app),
+            Mode::Merging { .. } => self.handle_merge_key(key, app),
         }
-        self.handle_browse_key(key, app)
     }
 
     fn handle_browse_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
+        let rows = segment_rows(app.session.timeline());
         match key.code {
             KeyCode::Esc | KeyCode::Char('l') | KeyCode::Char('L') => return ModalOutcome::Close,
             KeyCode::Up | KeyCode::Char('k') => {
                 self.cursor = self.cursor.saturating_sub(1);
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                let last = segment_rows(app.session.timeline()).len().saturating_sub(1);
-                self.cursor = (self.cursor + 1).min(last);
+                self.cursor = (self.cursor + 1).min(rows.len().saturating_sub(1));
             }
             KeyCode::Enter => {
-                let rows = segment_rows(app.session.timeline());
                 if let Some(row) = rows.get(self.cursor) {
                     let current = row.take.map_or("", |t| t.name.as_str());
-                    self.editing = Some(TextInput::with_value(current));
+                    self.mode = Mode::Editing(TextInput::with_value(current));
                 }
+            }
+            KeyCode::Char('m') | KeyCode::Char('M') if rows.len() > 1 => {
+                self.mode = Mode::Merging { target: None };
             }
             _ => {}
         }
@@ -82,11 +98,11 @@ impl TakesModal {
     }
 
     fn handle_edit_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
-        let Some(input) = self.editing.as_mut() else {
+        let Mode::Editing(input) = &mut self.mode else {
             return ModalOutcome::Stay;
         };
         match key.code {
-            KeyCode::Esc => self.editing = None,
+            KeyCode::Esc => self.mode = Mode::Browse,
             KeyCode::Enter => {
                 let action = segment_rows(app.session.timeline())
                     .get(self.cursor)
@@ -94,16 +110,61 @@ impl TakesModal {
                 if let Some(action) = action {
                     fire(action, app);
                 }
-                self.editing = None;
+                self.mode = Mode::Browse;
             }
             _ => input.handle_edit_key(key),
         }
         ModalOutcome::Stay
     }
 
+    fn handle_merge_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
+        let timeline = app.session.timeline();
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Browse,
+            KeyCode::Up | KeyCode::Char('k') => self.pick_merge(timeline, MergeDirection::Above),
+            KeyCode::Down | KeyCode::Char('j') => self.pick_merge(timeline, MergeDirection::Below),
+            KeyCode::Enter => {
+                let Mode::Merging {
+                    target: Some(target),
+                } = self.mode
+                else {
+                    return ModalOutcome::Stay;
+                };
+                let merged = timeline.plan_merge(self.cursor, target);
+                if let Some(merged_segment) = merged.map(|plan| plan.merged_segment) {
+                    let source = self.cursor;
+                    fire(Action::MergeSegments { source, target }, app);
+                    self.cursor = merged_segment;
+                }
+                self.mode = Mode::Browse;
+            }
+            _ => {}
+        }
+        ModalOutcome::Stay
+    }
+
+    /// Picks the neighbour to merge into, if there is one that way.
+    fn pick_merge(&mut self, timeline: &Timeline, direction: MergeDirection) {
+        if timeline.plan_merge(self.cursor, direction).is_some() {
+            self.mode = Mode::Merging {
+                target: Some(direction),
+            };
+        }
+    }
+
+    fn merge_plan<'a>(&self, timeline: &'a Timeline) -> Option<MergePlan<'a>> {
+        match self.mode {
+            Mode::Merging {
+                target: Some(target),
+            } => timeline.plan_merge(self.cursor, target),
+            _ => None,
+        }
+    }
+
     pub fn draw(&self, frame: &mut Frame, app: &App) {
         let timeline = app.session.timeline();
         let rows = segment_rows(timeline);
+        let plan = self.merge_plan(timeline);
         let list_height = (rows.len() as u16).clamp(1, MAX_VISIBLE_ROWS);
         let inner = modal(frame, "Takes", CONTENT_WIDTH, list_height + CHROME_ROWS);
 
@@ -113,6 +174,7 @@ impl TakesModal {
             .vertical_margin(V_MARGIN)
             .constraints([
                 Constraint::Length(list_height),
+                Constraint::Length(1),
                 Constraint::Length(1),
                 Constraint::Length(1),
             ])
@@ -126,27 +188,86 @@ impl TakesModal {
                 chunks[0],
             );
         } else {
-            let items: Vec<ListItem> = rows
-                .iter()
-                .enumerate()
-                .map(|(i, row)| {
-                    let focused = i == self.cursor;
-                    let editing = self.editing.as_ref().filter(|_| focused);
-                    ListItem::new(row_line(row, timeline, focused, editing))
-                })
-                .collect();
+            let (lines, selected) = match &plan {
+                Some(plan) => (preview_lines(&rows, plan, timeline), plan.merged_segment),
+                None => (self.row_lines(&rows, timeline), self.cursor),
+            };
+            let items: Vec<ListItem> = lines.into_iter().map(ListItem::new).collect();
             let mut state = ListState::default()
-                .with_selected(Some(self.cursor))
+                .with_selected(Some(selected))
                 .with_offset(self.scroll_offset.get());
             frame.render_stateful_widget(List::new(items), chunks[0], &mut state);
             self.scroll_offset.set(state.offset());
         }
 
-        let focused_is_take = rows.get(self.cursor).is_some_and(|r| r.take.is_some());
+        let message = match self.mode {
+            Mode::Merging { .. } => merge_message(rows.get(self.cursor), plan.as_ref(), timeline),
+            _ => Line::default(),
+        };
+        frame.render_widget(Paragraph::new(message).centered(), chunks[2]);
         frame.render_widget(
-            Paragraph::new(hints_line(self.editing.is_some(), focused_is_take)).centered(),
-            chunks[2],
+            Paragraph::new(self.hints_line(&rows, timeline)).centered(),
+            chunks[3],
         );
+    }
+
+    fn row_lines(&self, rows: &[SegmentRow], timeline: &Timeline) -> Vec<Line<'static>> {
+        rows.iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let focused = i == self.cursor;
+                let editing = match &self.mode {
+                    Mode::Editing(input) if focused => Some(input),
+                    _ => None,
+                };
+                row_line(row, timeline, focused, editing)
+            })
+            .collect()
+    }
+
+    fn hints_line(&self, rows: &[SegmentRow], timeline: &Timeline) -> Line<'static> {
+        let mut spans = Vec::new();
+        match &self.mode {
+            Mode::Browse => {
+                let focused_is_take = rows.get(self.cursor).is_some_and(|r| r.take.is_some());
+                let enter = if focused_is_take {
+                    "rename  "
+                } else {
+                    "name  "
+                };
+                spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
+                spans.extend(key_hint("Enter", enter, Color::Cyan));
+                spans.extend(key_hint_when(rows.len() > 1, "M", "merge  ", Color::Cyan));
+                spans.extend(key_hint("Esc", "close", Color::Cyan));
+            }
+            Mode::Editing(_) => {
+                spans.extend(key_hint("Enter", "save  ", Color::Cyan));
+                spans.extend(key_hint("Esc", "cancel", Color::Cyan));
+            }
+            Mode::Merging { target } => {
+                let can = |t| timeline.plan_merge(self.cursor, t).is_some();
+                spans.extend(key_hint_when(
+                    can(MergeDirection::Above),
+                    "↑",
+                    "above  ",
+                    Color::Cyan,
+                ));
+                spans.extend(key_hint_when(
+                    can(MergeDirection::Below),
+                    "↓",
+                    "below  ",
+                    Color::Cyan,
+                ));
+                spans.extend(key_hint_when(
+                    target.is_some(),
+                    "Enter",
+                    "merge  ",
+                    Color::Cyan,
+                ));
+                spans.extend(key_hint("Esc", "cancel", Color::Cyan));
+            }
+        }
+        Line::from(spans)
     }
 }
 
@@ -180,6 +301,84 @@ fn commit_action(segment: usize, take: Option<&Take>, name: &str) -> Action {
     }
 }
 
+/// The list as it would look after the merge: the two segments collapse
+/// into one highlighted row at `merged_segment`.
+fn preview_lines(rows: &[SegmentRow], plan: &MergePlan, timeline: &Timeline) -> Vec<Line<'static>> {
+    rows.iter()
+        .enumerate()
+        .filter_map(|(i, row)| match i {
+            i if i == plan.merged_segment => Some(merged_line(plan, timeline)),
+            i if i == plan.merged_segment + 1 => None,
+            _ => Some(row_line(row, timeline, false, None)),
+        })
+        .collect()
+}
+
+fn merge_message(
+    source: Option<&SegmentRow>,
+    plan: Option<&MergePlan>,
+    timeline: &Timeline,
+) -> Line<'static> {
+    let style = Style::default().fg(Color::Yellow);
+    let text = match plan {
+        None => {
+            let label = source
+                .and_then(|r| r.take)
+                .map_or_else(|| "this segment".to_string(), |t| quoted(&t.name));
+            format!("Merge {label} into…")
+        }
+        Some(plan) => match (plan.name_source(), plan.source.zip(plan.target)) {
+            (None, _) => format!(
+                "Removes the marker at {}",
+                mmss(timeline.secs_at(plan.boundary_sample))
+            ),
+            (Some(kept), Some((dropped, _))) => {
+                format!("{} replaces {}", quoted(&kept.name), quoted(&dropped.name))
+            }
+            (Some(kept), None) => format!(
+                "{} re-bounces as {} – {}",
+                quoted(&kept.name),
+                mmss(timeline.secs_at(plan.start_sample)),
+                mmss(timeline.secs_at(plan.end_sample))
+            ),
+        },
+    };
+    Line::from(Span::styled(text, style))
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", truncate_with_ellipsis(name, MESSAGE_NAME_WIDTH))
+}
+
+fn span_cell(timeline: &Timeline, start_sample: u64, end_sample: u64) -> Span<'static> {
+    let text = format!(
+        "{} – {}",
+        mmss(timeline.secs_at(start_sample)),
+        mmss(timeline.secs_at(end_sample))
+    );
+    Span::styled(
+        format!("{text:<SPAN_WIDTH$}  "),
+        Style::default().fg(Color::DarkGray),
+    )
+}
+
+fn take_glyph(take: Option<&Take>) -> Span<'static> {
+    match take {
+        Some(take) => Span::styled(
+            "▌ ",
+            Style::default().fg(take_color(take.color_index as usize)),
+        ),
+        None => Span::styled("· ", Style::default().fg(Color::DarkGray)),
+    }
+}
+
+fn unnamed(style: Style) -> Span<'static> {
+    Span::styled(
+        "unnamed",
+        style.fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
+    )
+}
+
 fn row_line(
     row: &SegmentRow,
     timeline: &Timeline,
@@ -187,26 +386,10 @@ fn row_line(
     editing: Option<&TextInput>,
 ) -> Line<'static> {
     let pointer = if focused { "▸ " } else { "  " };
-    let glyph = match row.take {
-        Some(take) => Span::styled(
-            "▌ ",
-            Style::default().fg(take_color(take.color_index as usize)),
-        ),
-        None => Span::styled("· ", Style::default().fg(Color::DarkGray)),
-    };
-    let span_text = format!(
-        "{} – {}",
-        mmss(timeline.secs_at(row.start_sample)),
-        mmss(timeline.secs_at(row.end_sample))
-    );
-
     let mut spans = vec![
         Span::styled(pointer, Style::default().fg(Color::Cyan)),
-        glyph,
-        Span::styled(
-            format!("{span_text:<SPAN_WIDTH$}  "),
-            Style::default().fg(Color::DarkGray),
-        ),
+        take_glyph(row.take),
+        span_cell(timeline, row.start_sample, row.end_sample),
     ];
 
     if let Some(input) = editing {
@@ -228,30 +411,31 @@ fn row_line(
             spans.push(Span::styled(format!("{name:<NAME_WIDTH$}  "), name_style));
             spans.push(bounce_status_span(take.bounce_status, 0));
         }
-        None => spans.push(Span::styled(
-            "unnamed",
-            name_style
-                .fg(Color::DarkGray)
-                .add_modifier(Modifier::ITALIC),
-        )),
+        None => spans.push(unnamed(name_style)),
     }
     Line::from(spans)
 }
 
-fn hints_line(editing: bool, focused_is_take: bool) -> Line<'static> {
-    let mut spans = Vec::new();
-    if editing {
-        spans.extend(key_hint("Enter", "save  ", Color::Cyan));
-        spans.extend(key_hint("Esc", "cancel", Color::Cyan));
-    } else {
-        let enter = if focused_is_take {
-            "rename  "
-        } else {
-            "name  "
-        };
-        spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
-        spans.extend(key_hint("Enter", enter, Color::Cyan));
-        spans.extend(key_hint("Esc", "close", Color::Cyan));
+/// Preview row for a pending merge: `┊` marks it as not yet applied,
+/// `↻` that the merged take will bounce again.
+fn merged_line(plan: &MergePlan, timeline: &Timeline) -> Line<'static> {
+    let highlight = Style::default().fg(Color::Yellow);
+    let name_source = plan.name_source();
+    let mut spans = vec![
+        Span::styled("┊ ", highlight),
+        take_glyph(name_source),
+        span_cell(timeline, plan.start_sample, plan.end_sample),
+    ];
+    match name_source {
+        Some(take) => {
+            let name = truncate_with_ellipsis(&take.name, NAME_WIDTH);
+            spans.push(Span::styled(
+                format!("{name:<NAME_WIDTH$}  "),
+                highlight.add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled("↻", highlight));
+        }
+        None => spans.push(unnamed(Style::default())),
     }
     Line::from(spans)
 }
@@ -320,5 +504,59 @@ mod tests {
             action,
             Action::RenameTake { take_id, name } if take_id == take.id && name == "Verse 2"
         ));
+    }
+
+    fn line_text(line: &Line) -> String {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn preview_collapses_merged_pair_into_one_row() {
+        let t = timeline();
+        let rows = segment_rows(&t);
+        let plan = t.plan_merge(1, MergeDirection::Above).unwrap();
+
+        let lines = preview_lines(&rows, &plan, &t);
+
+        assert_eq!(lines.len(), rows.len() - 1);
+        let merged = line_text(&lines[0]);
+        assert!(merged.contains("0:00 – 0:02"), "{merged}");
+        assert!(merged.contains("Verse"), "{merged}");
+    }
+
+    #[test]
+    fn merge_message_prompts_until_a_target_is_picked() {
+        let t = timeline();
+        let rows = segment_rows(&t);
+        let text = line_text(&merge_message(rows.get(1), None, &t));
+        assert_eq!(text, "Merge \"Verse\" into…");
+    }
+
+    #[test]
+    fn merge_message_names_the_replaced_take() {
+        let mut t = timeline();
+        t.create_take(2, "Bridge".into());
+        let plan = t.plan_merge(1, MergeDirection::Below).unwrap();
+        let text = line_text(&merge_message(None, Some(&plan), &t));
+        assert_eq!(text, "\"Bridge\" replaces \"Verse\"");
+    }
+
+    #[test]
+    fn merge_message_reports_rebounce_span() {
+        let t = timeline();
+        let plan = t.plan_merge(1, MergeDirection::Above).unwrap();
+        let text = line_text(&merge_message(None, Some(&plan), &t));
+        assert_eq!(text, "\"Verse\" re-bounces as 0:00 – 0:02");
+    }
+
+    #[test]
+    fn merge_message_for_unnamed_pair_names_the_marker() {
+        let mut t = Timeline::new(SampleRate(48_000));
+        for sample in [0, 48_000, 96_000] {
+            t.mark(sample);
+        }
+        let plan = t.plan_merge(0, MergeDirection::Below).unwrap();
+        let text = line_text(&merge_message(None, Some(&plan), &t));
+        assert_eq!(text, "Removes the marker at 0:01");
     }
 }

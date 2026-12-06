@@ -52,6 +52,29 @@ pub enum MergeDirection {
     Below,
 }
 
+/// What merging two segments would produce, from `Timeline::plan_merge`.
+#[derive(Debug)]
+pub struct MergePlan<'a> {
+    pub start_sample: u64,
+    /// Where the marker being removed sits.
+    pub boundary_sample: u64,
+    pub end_sample: u64,
+    /// Index of the marker being removed. Segment i starts at marker i,
+    /// so this is the later segment's index.
+    pub boundary_marker_index: usize,
+    pub merged_segment: usize,
+    pub source: Option<&'a Take>,
+    pub target: Option<&'a Take>,
+}
+
+impl<'a> MergePlan<'a> {
+    /// The take whose name and color the merge keeps: the target's,
+    /// else the source's. `None` when neither segment is named.
+    pub fn name_source(&self) -> Option<&'a Take> {
+        self.target.or(self.source)
+    }
+}
+
 /// What a merge changed: `removed` are the takes it replaced, whose
 /// bounces are now stale; `merged` is the new take spanning both
 /// segments, or `None` when neither was named.
@@ -168,31 +191,48 @@ impl Timeline {
         Some(self.insert_take(take))
     }
 
-    /// Merge the segment at `source` into its neighbour by removing the
-    /// marker between them. The result keeps the target's name, or the
-    /// source's if the target is unnamed. A merged take is a new take
-    /// with a fresh id, since its audio differs from either original.
-    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
+    /// Describe merging the segment at `source` into its neighbour,
+    /// without changing anything. `None` if there's no such neighbour.
+    pub fn plan_merge(&self, source: usize, target: MergeDirection) -> Option<MergePlan<'_>> {
         let target_index = match target {
             MergeDirection::Above => source.checked_sub(1)?,
             MergeDirection::Below => source + 1,
         };
         let (source_start, source_end) = self.segments().nth(source)?;
         let (target_start, target_end) = self.segments().nth(target_index)?;
-        let start_sample = source_start.min(target_start);
-        let end_sample = source_end.max(target_end);
+        Some(MergePlan {
+            start_sample: source_start.min(target_start),
+            boundary_sample: source_start.max(target_start),
+            end_sample: source_end.max(target_end),
+            boundary_marker_index: source.max(target_index),
+            merged_segment: source.min(target_index),
+            source: self.take_starting_at(source_start),
+            target: self.take_starting_at(target_start),
+        })
+    }
 
-        let source_take = self.take_starting_at(source_start).cloned();
-        let target_take = self.take_starting_at(target_start).cloned();
-        let merged = target_take
-            .as_ref()
-            .or(source_take.as_ref())
-            .map(|t| Take::pending(t.name.clone(), start_sample, end_sample, t.color_index));
-        let removed: Vec<Take> = [source_take, target_take].into_iter().flatten().collect();
+    /// Merge the segment at `source` into its neighbour by removing the
+    /// marker between them. See `MergePlan::name_source` for naming. A
+    /// merged take is a new take with a fresh id, since its audio
+    /// differs from either original.
+    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
+        let plan = self.plan_merge(source, target)?;
+        let boundary_marker_index = plan.boundary_marker_index;
+        let merged = plan.name_source().map(|t| {
+            Take::pending(
+                t.name.clone(),
+                plan.start_sample,
+                plan.end_sample,
+                t.color_index,
+            )
+        });
+        let removed: Vec<Take> = [plan.source, plan.target]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
 
-        // Segment i starts at marker i, so the later segment's index is
-        // the shared boundary marker's index.
-        self.markers.remove(source.max(target_index));
+        self.markers.remove(boundary_marker_index);
         self.takes.retain(|t| removed.iter().all(|r| r.id != t.id));
         if let Some(take) = &merged {
             self.insert_take(take.clone());
@@ -455,6 +495,23 @@ mod tests {
 
     fn marker_samples(t: &Timeline) -> Vec<u64> {
         t.markers().iter().map(|m| m.sample).collect()
+    }
+
+    #[test]
+    fn plan_merge_describes_without_changing_anything() {
+        let mut t = three_segments();
+        t.create_take(2, "Chorus".into());
+
+        let plan = t.plan_merge(1, MergeDirection::Below).unwrap();
+
+        assert_eq!(plan.start_sample, 48_000);
+        assert_eq!(plan.boundary_sample, 96_000);
+        assert_eq!(plan.end_sample, 144_000);
+        assert_eq!(plan.boundary_marker_index, 2);
+        assert_eq!(plan.merged_segment, 1);
+        assert!(plan.source.is_none());
+        assert_eq!(plan.name_source().map(|t| t.name.as_str()), Some("Chorus"));
+        assert_eq!(t.markers().len(), 4);
     }
 
     #[test]
