@@ -114,11 +114,15 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::DropMarker => fire(Action::DropMarker, app),
         KeyAction::MarkAndOpenTakeNaming => {
             fire(Action::DropMarker, app);
-            view.open_take_naming(TakeNaming::fresh());
+            if let Some(segment) = app.session.timeline().last_segment() {
+                view.open_take_naming(TakeNaming::fresh(segment));
+            }
         }
         KeyAction::OpenRetroactiveTakeNaming => {
-            if app.has_unbound_marker() {
-                view.open_take_naming(TakeNaming::retroactive());
+            if app.has_unbound_marker()
+                && let Some(segment) = app.session.timeline().last_segment()
+            {
+                view.open_take_naming(TakeNaming::retroactive(segment));
             }
         }
         KeyAction::DeleteLastMarker => fire(Action::DeleteLastMarker, app),

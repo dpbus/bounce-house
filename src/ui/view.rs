@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn open_take_naming_sets_overlay() {
         let mut view = View::new();
-        view.open_take_naming(TakeNaming::fresh());
+        view.open_take_naming(TakeNaming::fresh(0));
         assert!(view.take_naming().is_some());
     }
 

@@ -117,15 +117,13 @@ impl Timeline {
         true
     }
 
-    /// Name the most recent segment.
-    pub fn create_take(&mut self, name: String) -> Option<&Take> {
-        let last = self.markers.len().checked_sub(2)?;
-        self.create_take_at(last, name)
+    pub fn last_segment(&self) -> Option<usize> {
+        self.markers.len().checked_sub(2)
     }
 
     /// Name the segment at `index`. Returns `None` if the segment
     /// doesn't exist or is already a take.
-    pub fn create_take_at(&mut self, index: usize, name: String) -> Option<&Take> {
+    pub fn create_take(&mut self, index: usize, name: String) -> Option<&Take> {
         let (start_sample, end_sample) = self.segments().nth(index)?;
         if self.takes.iter().any(|t| t.start_sample == start_sample) {
             return None;
@@ -202,6 +200,11 @@ mod tests {
         Timeline::new(SampleRate(48_000))
     }
 
+    fn name_last(t: &mut Timeline, name: String) -> Option<&Take> {
+        let last = t.last_segment()?;
+        t.create_take(last, name)
+    }
+
     #[test]
     fn new_starts_empty() {
         let t = timeline();
@@ -235,7 +238,7 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        t.create_take("v1".into());
+        name_last(&mut t, "v1".into());
         // Take consumed the trailing marker as its end.
         assert!(!t.last_marker_unbound());
     }
@@ -249,19 +252,19 @@ mod tests {
         assert_eq!(t.markers().len(), 1);
 
         t.mark(96_000);
-        t.create_take("v1".into());
+        name_last(&mut t, "v1".into());
         // Last marker is now bound to a take — refuse delete.
         assert!(!t.delete_last_marker());
         assert_eq!(t.markers().len(), 2);
     }
 
     #[test]
-    fn create_take_uses_last_two_markers() {
+    fn create_take_spans_its_segment() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
         t.mark(96_000);
-        assert!(t.create_take("verse".into()).is_some());
+        assert!(name_last(&mut t, "verse".into()).is_some());
         let take = &t.takes()[0];
         assert_eq!(take.start_sample, 48_000);
         assert_eq!(take.end_sample, 96_000);
@@ -269,24 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn create_take_rejects_when_last_marker_bound() {
-        let mut t = timeline();
-        t.mark(0);
-        t.mark(48_000);
-        assert!(t.create_take("first".into()).is_some());
-        // Now the last marker is bound; another create_take should fail
-        // until a new marker is dropped.
-        assert!(t.create_take("second".into()).is_none());
-    }
-
-    #[test]
     fn create_take_assigns_unique_ids_and_advancing_colors() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        t.create_take("a".into());
+        name_last(&mut t, "a".into());
         t.mark(96_000);
-        t.create_take("b".into());
+        name_last(&mut t, "b".into());
 
         let takes = t.takes();
         assert_ne!(takes[0].id, takes[1].id);
@@ -314,14 +306,25 @@ mod tests {
     }
 
     #[test]
-    fn create_take_at_names_earlier_segment_after_later_markers() {
+    fn last_segment_indexes_the_newest_span() {
+        let mut t = timeline();
+        assert_eq!(t.last_segment(), None);
+        t.mark(0);
+        assert_eq!(t.last_segment(), None);
+        t.mark(48_000);
+        t.mark(96_000);
+        assert_eq!(t.last_segment(), Some(1));
+    }
+
+    #[test]
+    fn create_take_names_earlier_segment_after_later_markers() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
         t.mark(96_000);
         t.mark(144_000);
 
-        let take = t.create_take_at(0, "intro".into()).unwrap();
+        let take = t.create_take(0, "intro".into()).unwrap();
         assert_eq!((take.start_sample, take.end_sample), (0, 48_000));
         assert_eq!(take.name, "intro");
     }
@@ -339,34 +342,34 @@ mod tests {
     }
 
     #[test]
-    fn create_take_at_rejects_already_named_segment() {
+    fn create_take_rejects_already_named_segment() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        assert!(t.create_take_at(0, "first".into()).is_some());
-        assert!(t.create_take_at(0, "again".into()).is_none());
+        assert!(t.create_take(0, "first".into()).is_some());
+        assert!(t.create_take(0, "again".into()).is_none());
         assert_eq!(t.takes().len(), 1);
     }
 
     #[test]
-    fn create_take_at_rejects_out_of_range_index() {
+    fn create_take_rejects_out_of_range_index() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        assert!(t.create_take_at(1, "nope".into()).is_none());
+        assert!(t.create_take(1, "nope".into()).is_none());
     }
 
     #[test]
-    fn create_take_at_keeps_takes_sorted_by_start() {
+    fn create_take_keeps_takes_sorted_by_start() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
         t.mark(96_000);
         t.mark(144_000);
 
-        t.create_take_at(2, "c".into());
-        t.create_take_at(0, "a".into());
-        t.create_take_at(1, "b".into());
+        t.create_take(2, "c".into());
+        t.create_take(0, "a".into());
+        t.create_take(1, "b".into());
 
         let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
@@ -377,7 +380,7 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        let id = t.create_take("v1".into()).unwrap().id;
+        let id = name_last(&mut t, "v1".into()).unwrap().id;
 
         assert!(t.rename_take(id, "Chorus".into()));
         assert_eq!(t.take(id).unwrap().name, "Chorus");
@@ -388,21 +391,21 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        let id = t.create_take("v1".into()).unwrap().id;
+        let id = name_last(&mut t, "v1".into()).unwrap().id;
 
         assert!(!t.rename_take(Uuid::new_v4(), "x".into()));
         assert!(!t.rename_take(id, "v1".into()));
     }
 
     #[test]
-    fn create_take_at_gives_out_of_order_takes_distinct_colors() {
+    fn create_take_gives_out_of_order_takes_distinct_colors() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
         t.mark(96_000);
 
-        t.create_take_at(1, "later".into());
-        t.create_take_at(0, "earlier".into());
+        t.create_take(1, "later".into());
+        t.create_take(0, "earlier".into());
 
         let colors: Vec<_> = t.takes().iter().map(|t| t.color_index).collect();
         assert_eq!(colors, vec![1, 0]);
@@ -413,7 +416,7 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        t.create_take("v1".into());
+        name_last(&mut t, "v1".into());
 
         // Sample at end of take returns its color.
         assert_eq!(t.marker_color_index(48_000), Some(0));
@@ -427,10 +430,10 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000); // end of take 0
-        t.create_take("a".into());
+        name_last(&mut t, "a".into());
         // Add another take that starts where the previous ended.
         t.mark(96_000);
-        t.create_take("b".into());
+        name_last(&mut t, "b".into());
         // Sample 48_000 is BOTH end of take 0 AND start of take 1.
         // Should prefer the end (take 0 → color 0).
         assert_eq!(t.marker_color_index(48_000), Some(0));
@@ -441,7 +444,7 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        t.create_take("v1".into());
+        name_last(&mut t, "v1".into());
         assert!(t.is_marker_bound(48_000));
         assert!(!t.is_marker_bound(99_999));
     }
@@ -451,7 +454,7 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        t.create_take("v1".into());
+        name_last(&mut t, "v1".into());
         let id = t.takes()[0].id;
 
         assert!(t.set_bounce_status(id, BounceStatus::Done));
@@ -463,7 +466,7 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        t.create_take("v1".into());
+        name_last(&mut t, "v1".into());
         let id = t.takes()[0].id;
         let path = std::path::PathBuf::from("/tmp/v1.mp3");
 

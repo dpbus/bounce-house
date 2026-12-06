@@ -1,5 +1,7 @@
 use std::io;
 
+use uuid::Uuid;
+
 use crate::app::{App, AppError};
 use crate::template::Template;
 
@@ -10,7 +12,8 @@ pub enum Action {
     TogglePlayback,
     DropMarker,
     DeleteLastMarker,
-    CreateTake(String),
+    CreateTake { segment: usize, name: String },
+    RenameTake { take_id: Uuid, name: String },
     SaveTemplate(String),
     LoadTemplate(Template),
     ToggleArmed(u16),
@@ -44,7 +47,8 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), DispatchError> {
         Action::TogglePlayback => toggle_playback(app),
         Action::DropMarker => app.drop_marker(),
         Action::DeleteLastMarker => app.delete_last_marker(),
-        Action::CreateTake(name) => app.create_take(&name),
+        Action::CreateTake { segment, name } => app.create_take(segment, &name),
+        Action::RenameTake { take_id, name } => app.rename_take(take_id, &name),
         Action::SaveTemplate(name) => app.save_template(&name)?,
         Action::LoadTemplate(template) => app.load_template(&template),
         Action::ToggleArmed(channel) => app.toggle_armed(channel),

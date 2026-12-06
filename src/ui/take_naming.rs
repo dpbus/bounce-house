@@ -20,20 +20,23 @@ pub enum TakeOrigin {
 pub struct TakeNaming {
     input: TextInput,
     origin: TakeOrigin,
+    segment: usize,
 }
 
 impl TakeNaming {
-    pub fn fresh() -> Self {
-        Self {
-            input: TextInput::new(),
-            origin: TakeOrigin::Fresh,
-        }
+    pub fn fresh(segment: usize) -> Self {
+        Self::new(TakeOrigin::Fresh, segment)
     }
 
-    pub fn retroactive() -> Self {
+    pub fn retroactive(segment: usize) -> Self {
+        Self::new(TakeOrigin::Retroactive, segment)
+    }
+
+    fn new(origin: TakeOrigin, segment: usize) -> Self {
         Self {
             input: TextInput::new(),
-            origin: TakeOrigin::Retroactive,
+            origin,
+            segment,
         }
     }
 
@@ -51,7 +54,11 @@ impl TakeNaming {
                 if self.input.value().trim().is_empty() {
                     self.cancel(app);
                 } else {
-                    fire(Action::CreateTake(self.input.value().to_string()), app);
+                    let action = Action::CreateTake {
+                        segment: self.segment,
+                        name: self.input.value().to_string(),
+                    };
+                    fire(action, app);
                 }
                 ModalOutcome::Close
             }

@@ -103,8 +103,8 @@ impl Session {
         deleted
     }
 
-    pub fn create_take(&mut self, name: String) -> Option<Take> {
-        let take = self.timeline.create_take(name)?.clone();
+    pub fn create_take(&mut self, segment: usize, name: String) -> Option<Take> {
+        let take = self.timeline.create_take(segment, name)?.clone();
         self.persist();
         Some(take)
     }
@@ -435,7 +435,7 @@ mod tests {
         let mut session = populated_session_in(dir.path());
         session.drop_marker(48_000);
         session
-            .create_take("Verse".to_string())
+            .create_take(0, "Verse".to_string())
             .expect("take created");
         session.stop_recording(96_000);
 
@@ -469,7 +469,7 @@ mod tests {
         assert!(toml.exists(), "drop_marker should write");
 
         std::fs::remove_file(&toml).unwrap();
-        session.create_take("Verse".into()).expect("take");
+        session.create_take(0, "Verse".into()).expect("take");
         assert!(toml.exists(), "create_take should write");
 
         let take_id = session.timeline().takes()[0].id;
@@ -508,7 +508,7 @@ mod tests {
     fn session_with_bounced_take(dir: &std::path::Path) -> (Session, Uuid, PathBuf) {
         let mut session = populated_session_in(dir);
         session.drop_marker(48_000);
-        let take_id = session.create_take("Verse".into()).expect("take").id;
+        let take_id = session.create_take(0, "Verse".into()).expect("take").id;
         std::fs::create_dir_all(&session.bounces_dir).unwrap();
         let path = session.bounces_dir.join("Verse.mp3");
         std::fs::write(&path, b"mp3").unwrap();

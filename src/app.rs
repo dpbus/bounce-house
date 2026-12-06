@@ -1,5 +1,7 @@
 use std::io;
 
+use uuid::Uuid;
+
 use crate::audio::DeviceInfo;
 use crate::bounce::{BounceJob, BouncePool};
 use crate::mixer::Mixer;
@@ -97,15 +99,13 @@ impl App {
         self.session.last_marker_unbound()
     }
 
-    /// Promotes the trailing unbound marker into a named take and
-    /// dispatches its bounce. Trims the name; silently no-ops for an
-    /// empty name or when there's no unbound marker.
-    pub fn create_take(&mut self, name: &str) {
-        let trimmed = name.trim().to_string();
-        if trimmed.is_empty() {
+    /// Names a segment as a take and dispatches its bounce. Trims the
+    /// name; silently no-ops for an empty name or an unnameable segment.
+    pub fn create_take(&mut self, segment: usize, name: &str) {
+        let Some(name) = normalized_take_name(name) else {
             return;
-        }
-        let Some(take) = self.session.create_take(trimmed) else {
+        };
+        let Some(take) = self.session.create_take(segment, name) else {
             return;
         };
         let job = BounceJob {
@@ -117,6 +117,13 @@ impl App {
             flushed_samples: self.transport.capture().map(|c| c.flushed_samples()),
         };
         self.bounce_pool.dispatch(job);
+    }
+
+    /// Trims the name; silently no-ops for an empty name or unknown take.
+    pub fn rename_take(&mut self, take_id: Uuid, name: &str) {
+        if let Some(name) = normalized_take_name(name) {
+            self.session.rename_take(take_id, name);
+        }
     }
 
     pub fn save_template(&mut self, name: &str) -> io::Result<()> {
@@ -149,5 +156,26 @@ impl App {
 
     pub fn cycle_waveform_window(&mut self) {
         self.mixer.cycle_waveform_window();
+    }
+}
+
+fn normalized_take_name(name: &str) -> Option<String> {
+    let trimmed = name.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalized_take_name_trims_whitespace() {
+        assert_eq!(normalized_take_name("  Verse \n"), Some("Verse".into()));
+    }
+
+    #[test]
+    fn normalized_take_name_rejects_blank() {
+        assert_eq!(normalized_take_name(""), None);
+        assert_eq!(normalized_take_name("   "), None);
     }
 }
