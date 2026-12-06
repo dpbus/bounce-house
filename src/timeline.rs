@@ -78,13 +78,20 @@ impl Timeline {
     }
 
     pub fn next_take_color(&self) -> u8 {
-        self.takes
-            .last()
-            .map(|t| t.color_index.wrapping_add(1))
-            .unwrap_or(0)
+        self.takes.len() as u8
     }
 
+    /// Spans between consecutive markers, oldest first.
+    pub fn segments(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.markers.windows(2).map(|w| (w[0].sample, w[1].sample))
+    }
+
+    /// Ignored unless it falls after the last marker, so no segment is
+    /// ever empty.
     pub fn mark(&mut self, sample: u64) {
+        if self.markers.last().is_some_and(|m| m.sample >= sample) {
+            return;
+        }
         self.markers.push(Marker { sample });
     }
 
@@ -110,26 +117,33 @@ impl Timeline {
         true
     }
 
-    /// Create a take spanning the last two markers, if the last is
-    /// unbound. Returns true on success.
-    pub fn create_take(&mut self, name: String) -> bool {
-        if !self.last_marker_unbound() {
-            return false;
+    /// Name the most recent segment.
+    pub fn create_take(&mut self, name: String) -> Option<&Take> {
+        let last = self.markers.len().checked_sub(2)?;
+        self.create_take_at(last, name)
+    }
+
+    /// Name the segment at `index`. Returns `None` if the segment
+    /// doesn't exist or is already a take.
+    pub fn create_take_at(&mut self, index: usize, name: String) -> Option<&Take> {
+        let (start_sample, end_sample) = self.segments().nth(index)?;
+        if self.takes.iter().any(|t| t.start_sample == start_sample) {
+            return None;
         }
-        let [.., second_last, last] = self.markers.as_slice() else {
-            return false;
-        };
         let take = Take {
             id: Uuid::new_v4(),
             name,
-            start_sample: second_last.sample,
-            end_sample: last.sample,
+            start_sample,
+            end_sample,
             color_index: self.next_take_color(),
             bounce_path: None,
             bounce_status: BounceStatus::Pending,
         };
-        self.takes.push(take);
-        true
+        let at = self
+            .takes
+            .partition_point(|t| t.start_sample < start_sample);
+        self.takes.insert(at, take);
+        Some(&self.takes[at])
     }
 
     pub fn set_bounce_status(&mut self, take_id: Uuid, status: BounceStatus) -> bool {
@@ -232,7 +246,7 @@ mod tests {
         t.mark(0);
         t.mark(48_000);
         t.mark(96_000);
-        assert!(t.create_take("verse".into()));
+        assert!(t.create_take("verse".into()).is_some());
         let take = &t.takes()[0];
         assert_eq!(take.start_sample, 48_000);
         assert_eq!(take.end_sample, 96_000);
@@ -244,10 +258,10 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        assert!(t.create_take("first".into()));
+        assert!(t.create_take("first".into()).is_some());
         // Now the last marker is bound; another create_take should fail
         // until a new marker is dropped.
-        assert!(!t.create_take("second".into()));
+        assert!(t.create_take("second".into()).is_none());
     }
 
     #[test]
@@ -264,6 +278,97 @@ mod tests {
         assert_eq!(takes[0].color_index, 0);
         assert_eq!(takes[1].color_index, 1);
         assert_eq!(t.next_take_color(), 2);
+    }
+
+    #[test]
+    fn segments_pair_consecutive_markers() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        t.mark(96_000);
+        let segments: Vec<_> = t.segments().collect();
+        assert_eq!(segments, vec![(0, 48_000), (48_000, 96_000)]);
+    }
+
+    #[test]
+    fn segments_empty_with_fewer_than_two_markers() {
+        let mut t = timeline();
+        assert_eq!(t.segments().count(), 0);
+        t.mark(0);
+        assert_eq!(t.segments().count(), 0);
+    }
+
+    #[test]
+    fn create_take_at_names_earlier_segment_after_later_markers() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        t.mark(96_000);
+        t.mark(144_000);
+
+        let take = t.create_take_at(0, "intro".into()).unwrap();
+        assert_eq!((take.start_sample, take.end_sample), (0, 48_000));
+        assert_eq!(take.name, "intro");
+    }
+
+    #[test]
+    fn mark_at_or_before_the_last_marker_is_ignored() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(0);
+        t.mark(48_000);
+        t.mark(48_000);
+        t.mark(24_000);
+        let samples: Vec<u64> = t.markers().iter().map(|m| m.sample).collect();
+        assert_eq!(samples, vec![0, 48_000]);
+    }
+
+    #[test]
+    fn create_take_at_rejects_already_named_segment() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        assert!(t.create_take_at(0, "first".into()).is_some());
+        assert!(t.create_take_at(0, "again".into()).is_none());
+        assert_eq!(t.takes().len(), 1);
+    }
+
+    #[test]
+    fn create_take_at_rejects_out_of_range_index() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        assert!(t.create_take_at(1, "nope".into()).is_none());
+    }
+
+    #[test]
+    fn create_take_at_keeps_takes_sorted_by_start() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        t.mark(96_000);
+        t.mark(144_000);
+
+        t.create_take_at(2, "c".into());
+        t.create_take_at(0, "a".into());
+        t.create_take_at(1, "b".into());
+
+        let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["a", "b", "c"]);
+    }
+
+    #[test]
+    fn create_take_at_gives_out_of_order_takes_distinct_colors() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        t.mark(96_000);
+
+        t.create_take_at(1, "later".into());
+        t.create_take_at(0, "earlier".into());
+
+        let colors: Vec<_> = t.takes().iter().map(|t| t.color_index).collect();
+        assert_eq!(colors, vec![1, 0]);
     }
 
     #[test]

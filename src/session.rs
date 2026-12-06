@@ -104,11 +104,9 @@ impl Session {
     }
 
     pub fn create_take(&mut self, name: String) -> Option<Take> {
-        if !self.timeline.create_take(name) {
-            return None;
-        }
+        let take = self.timeline.create_take(name)?.clone();
         self.persist();
-        self.timeline.takes().last().cloned()
+        Some(take)
     }
 
     pub fn apply_bounce_event(&mut self, take_id: Uuid, event: BounceEvent) {
