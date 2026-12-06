@@ -156,10 +156,7 @@ fn segment_rows(timeline: &Timeline) -> Vec<SegmentRow<'_>> {
         .map(|(start_sample, end_sample)| SegmentRow {
             start_sample,
             end_sample,
-            take: timeline
-                .takes()
-                .iter()
-                .find(|t| t.start_sample == start_sample),
+            take: timeline.take_starting_at(start_sample),
         })
         .collect()
 }

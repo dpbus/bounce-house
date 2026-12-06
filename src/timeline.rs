@@ -31,6 +31,36 @@ pub struct Take {
     pub bounce_status: BounceStatus,
 }
 
+impl Take {
+    /// A new take (fresh id) waiting to be bounced.
+    fn pending(name: String, start_sample: u64, end_sample: u64, color_index: u8) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            start_sample,
+            end_sample,
+            color_index,
+            bounce_path: None,
+            bounce_status: BounceStatus::Pending,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeDirection {
+    Above,
+    Below,
+}
+
+/// What a merge changed: `removed` are the takes it replaced, whose
+/// bounces are now stale; `merged` is the new take spanning both
+/// segments, or `None` when neither was named.
+#[derive(Debug)]
+pub struct Merge {
+    pub removed: Vec<Take>,
+    pub merged: Option<Take>,
+}
+
 /// Marker/take structure laid down against a recording, in
 /// recording-relative samples. Owns the sample rate and answers all
 /// time-domain questions about the session's events.
@@ -77,8 +107,14 @@ impl Timeline {
         self.secs_at(current_rel_sample.saturating_sub(last))
     }
 
+    /// One past the highest color in use, so a new take never repeats
+    /// a color still on screen after merges shrink the list.
     pub fn next_take_color(&self) -> u8 {
-        self.takes.len() as u8
+        self.takes
+            .iter()
+            .map(|t| t.color_index)
+            .max()
+            .map_or(0, |c| c.wrapping_add(1))
     }
 
     /// Spans between consecutive markers, oldest first.
@@ -125,23 +161,56 @@ impl Timeline {
     /// doesn't exist or is already a take.
     pub fn create_take(&mut self, index: usize, name: String) -> Option<&Take> {
         let (start_sample, end_sample) = self.segments().nth(index)?;
-        if self.takes.iter().any(|t| t.start_sample == start_sample) {
+        if self.take_starting_at(start_sample).is_some() {
             return None;
         }
-        let take = Take {
-            id: Uuid::new_v4(),
-            name,
-            start_sample,
-            end_sample,
-            color_index: self.next_take_color(),
-            bounce_path: None,
-            bounce_status: BounceStatus::Pending,
+        let take = Take::pending(name, start_sample, end_sample, self.next_take_color());
+        Some(self.insert_take(take))
+    }
+
+    /// Merge the segment at `source` into its neighbour by removing the
+    /// marker between them. The result keeps the target's name, or the
+    /// source's if the target is unnamed. A merged take is a new take
+    /// with a fresh id, since its audio differs from either original.
+    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
+        let target_index = match target {
+            MergeDirection::Above => source.checked_sub(1)?,
+            MergeDirection::Below => source + 1,
         };
+        let (source_start, source_end) = self.segments().nth(source)?;
+        let (target_start, target_end) = self.segments().nth(target_index)?;
+        let start_sample = source_start.min(target_start);
+        let end_sample = source_end.max(target_end);
+
+        let source_take = self.take_starting_at(source_start).cloned();
+        let target_take = self.take_starting_at(target_start).cloned();
+        let merged = target_take
+            .as_ref()
+            .or(source_take.as_ref())
+            .map(|t| Take::pending(t.name.clone(), start_sample, end_sample, t.color_index));
+        let removed: Vec<Take> = [source_take, target_take].into_iter().flatten().collect();
+
+        // Segment i starts at marker i, so the later segment's index is
+        // the shared boundary marker's index.
+        self.markers.remove(source.max(target_index));
+        self.takes.retain(|t| removed.iter().all(|r| r.id != t.id));
+        if let Some(take) = &merged {
+            self.insert_take(take.clone());
+        }
+        Some(Merge { removed, merged })
+    }
+
+    pub fn take_starting_at(&self, sample: u64) -> Option<&Take> {
+        self.takes.iter().find(|t| t.start_sample == sample)
+    }
+
+    /// Insert keeping takes ordered by start.
+    fn insert_take(&mut self, take: Take) -> &Take {
         let at = self
             .takes
-            .partition_point(|t| t.start_sample < start_sample);
+            .partition_point(|t| t.start_sample < take.start_sample);
         self.takes.insert(at, take);
-        Some(&self.takes[at])
+        &self.takes[at]
     }
 
     pub fn take(&self, take_id: Uuid) -> Option<&Take> {
@@ -373,6 +442,126 @@ mod tests {
 
         let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
+    }
+
+    /// Markers at 0, 1s, 2s, 3s: three segments, all unnamed.
+    fn three_segments() -> Timeline {
+        let mut t = timeline();
+        for sample in [0, 48_000, 96_000, 144_000] {
+            t.mark(sample);
+        }
+        t
+    }
+
+    fn marker_samples(t: &Timeline) -> Vec<u64> {
+        t.markers().iter().map(|m| m.sample).collect()
+    }
+
+    #[test]
+    fn colors_after_a_merge_dont_repeat_a_remaining_take() {
+        let mut t = three_segments();
+        for (segment, name) in ["A", "B", "C"].into_iter().enumerate() {
+            t.create_take(segment, name.into());
+        }
+        t.merge_segments(0, MergeDirection::Below);
+
+        let in_use: Vec<u8> = t.takes().iter().map(|t| t.color_index).collect();
+        assert!(!in_use.contains(&t.next_take_color()), "{in_use:?}");
+    }
+
+    #[test]
+    fn merge_unnamed_segments_just_removes_the_marker() {
+        let mut t = three_segments();
+        let merge = t.merge_segments(1, MergeDirection::Above).unwrap();
+
+        assert_eq!(marker_samples(&t), vec![0, 96_000, 144_000]);
+        assert!(merge.removed.is_empty());
+        assert!(merge.merged.is_none());
+        assert!(t.takes().is_empty());
+    }
+
+    #[test]
+    fn merge_keeps_target_name_and_spans_both_segments() {
+        let mut t = three_segments();
+        t.create_take(1, "Verse".into());
+        let chorus_id = t.create_take(2, "Chorus".into()).unwrap().id;
+
+        let merge = t.merge_segments(1, MergeDirection::Below).unwrap();
+
+        let merged = merge.merged.unwrap();
+        assert_eq!(merged.name, "Chorus");
+        assert_eq!((merged.start_sample, merged.end_sample), (48_000, 144_000));
+        assert_ne!(merged.id, chorus_id, "merged audio gets a fresh take");
+        assert_eq!(merge.removed.len(), 2);
+        assert_eq!(marker_samples(&t), vec![0, 48_000, 144_000]);
+        let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["Chorus"]);
+    }
+
+    #[test]
+    fn merge_into_unnamed_target_keeps_source_name() {
+        let mut t = three_segments();
+        t.create_take(1, "Verse".into());
+
+        let merge = t.merge_segments(1, MergeDirection::Above).unwrap();
+
+        let merged = merge.merged.unwrap();
+        assert_eq!(merged.name, "Verse");
+        assert_eq!((merged.start_sample, merged.end_sample), (0, 96_000));
+        assert_eq!(merge.removed.len(), 1);
+    }
+
+    #[test]
+    fn merge_unnamed_source_into_named_target() {
+        let mut t = three_segments();
+        t.create_take(2, "Chorus".into());
+
+        let merged = t
+            .merge_segments(1, MergeDirection::Below)
+            .unwrap()
+            .merged
+            .unwrap();
+
+        assert_eq!(merged.name, "Chorus");
+        assert_eq!((merged.start_sample, merged.end_sample), (48_000, 144_000));
+    }
+
+    #[test]
+    fn merged_take_is_pending_without_a_bounce() {
+        let mut t = three_segments();
+        let id = t.create_take(1, "Verse".into()).unwrap().id;
+        t.set_bounce_status(id, BounceStatus::Done);
+        t.set_bounce_path(id, PathBuf::from("/tmp/Verse.mp3"));
+
+        let merged = t
+            .merge_segments(1, MergeDirection::Above)
+            .unwrap()
+            .merged
+            .unwrap();
+
+        assert_eq!(merged.bounce_status, BounceStatus::Pending);
+        assert!(merged.bounce_path.is_none());
+    }
+
+    #[test]
+    fn merge_keeps_other_takes_in_order() {
+        let mut t = three_segments();
+        t.create_take(0, "Intro".into());
+        t.create_take(2, "Outro".into());
+
+        t.merge_segments(1, MergeDirection::Below);
+
+        let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["Intro", "Outro"]);
+    }
+
+    #[test]
+    fn merge_rejects_missing_neighbour() {
+        let mut t = three_segments();
+        assert!(t.merge_segments(0, MergeDirection::Above).is_none());
+        assert!(t.merge_segments(2, MergeDirection::Below).is_none());
+        assert!(t.merge_segments(5, MergeDirection::Above).is_none());
+        assert_eq!(t.markers().len(), 4, "failed merges change nothing");
     }
 
     #[test]
