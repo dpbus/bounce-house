@@ -3,6 +3,7 @@ mod help;
 mod load_template;
 mod save_template;
 mod settings;
+mod takes;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
@@ -16,6 +17,7 @@ pub use help::HelpModal;
 pub use load_template::LoadTemplateModal;
 pub use save_template::SaveTemplateModal;
 pub use settings::SettingsModal;
+pub use takes::TakesModal;
 
 /// One of the centered modal overlays the user can open. View holds at
 /// most one at a time. Each variant carries the modal's own state —
@@ -26,6 +28,7 @@ pub enum ActiveModal {
     ChannelPicker(ChannelPickerModal),
     Settings(SettingsModal),
     Help(HelpModal),
+    Takes(TakesModal),
 }
 
 impl ActiveModal {
@@ -36,6 +39,7 @@ impl ActiveModal {
             ActiveModal::ChannelPicker(m) => m.handle_key(key, app, view),
             ActiveModal::Settings(m) => m.handle_key(key, app, view),
             ActiveModal::Help(m) => m.handle_key(key, app, view),
+            ActiveModal::Takes(m) => m.handle_key(key, app, view),
         }
     }
 
@@ -46,6 +50,7 @@ impl ActiveModal {
             ActiveModal::ChannelPicker(m) => m.draw(frame, app),
             ActiveModal::Settings(m) => m.draw(frame, app),
             ActiveModal::Help(m) => m.draw(frame, app),
+            ActiveModal::Takes(m) => m.draw(frame, app),
         }
     }
 }

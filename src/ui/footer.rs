@@ -45,6 +45,12 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 Color::Cyan,
             ));
             spans.extend(key_hint_when(last_unbound, "N", "name take  ", Color::Cyan));
+            spans.extend(key_hint_when(
+                has_segments(app),
+                "L",
+                "takes  ",
+                Color::Cyan,
+            ));
             spans.extend(key_hint("P", "pause  ", Color::Cyan));
             spans.extend(key_hint("Esc", "stop", Color::Cyan));
         }
@@ -59,6 +65,12 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 Color::Cyan,
             ));
             spans.extend(key_hint_when(last_unbound, "N", "name take  ", Color::Cyan));
+            spans.extend(key_hint_when(
+                has_segments(app),
+                "L",
+                "takes  ",
+                Color::Cyan,
+            ));
             spans.extend(key_hint("P", "resume  ", Color::Cyan));
             spans.extend(key_hint("Esc", "stop", Color::Cyan));
         }
@@ -78,15 +90,20 @@ fn left(app: &App, view: &View) -> Line<'static> {
             spans.extend(key_hint_when(
                 app.has_unbound_marker(),
                 "N",
-                "name take",
+                "name take  ",
                 Color::Cyan,
             ));
+            spans.extend(key_hint_when(has_segments(app), "L", "takes", Color::Cyan));
         }
         TransportMode::Playing => {
             spans.extend(key_hint("Space", "stop", Color::Cyan));
         }
     }
     Line::from(spans)
+}
+
+fn has_segments(app: &App) -> bool {
+    app.session.timeline().last_segment().is_some()
 }
 
 fn right(app: &App, view: &View) -> Line<'static> {

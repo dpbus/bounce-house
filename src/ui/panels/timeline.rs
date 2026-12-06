@@ -5,11 +5,11 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use crate::app::App;
-use crate::timeline::{BounceStatus, Take, Timeline};
+use crate::timeline::{Take, Timeline};
 use crate::transport::TransportMode;
 use crate::ui::view::View;
 use crate::ui::widgets::{
-    dim_status, input_with_cursor, key_hint, mmss, panel, spinner_glyph, take_color,
+    bounce_status_span, dim_status, input_with_cursor, key_hint, mmss, panel, take_color,
     truncate_with_ellipsis,
 };
 
@@ -455,18 +455,6 @@ fn naming_hint(view: &View) -> Option<Line<'static>> {
         spans.push(Span::raw(" "));
         Line::from(spans)
     })
-}
-
-fn bounce_status_span(status: BounceStatus, total_ticks: u64) -> Span<'static> {
-    match status {
-        BounceStatus::Pending => Span::styled("◌", Style::default().fg(Color::DarkGray)),
-        BounceStatus::Bouncing => Span::styled(
-            spinner_glyph(total_ticks),
-            Style::default().fg(Color::White),
-        ),
-        BounceStatus::Done => Span::styled("✓", Style::default().fg(Color::Green)),
-        BounceStatus::Failed => Span::styled("✗", Style::default().fg(Color::Red)),
-    }
 }
 
 #[cfg(test)]

@@ -4,7 +4,8 @@ use crate::app::App;
 use crate::dispatch::{Action, fire};
 use crate::transport::TransportMode;
 use crate::ui::modals::{
-    ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal, SettingsModal,
+    ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
+    SettingsModal, TakesModal,
 };
 use crate::ui::take_naming::TakeNaming;
 use crate::ui::view::View;
@@ -34,6 +35,7 @@ enum KeyAction {
     DropMarker,
     MarkAndOpenTakeNaming,
     OpenRetroactiveTakeNaming,
+    OpenTakes,
     DeleteLastMarker,
     TogglePause,
     OpenSaveTemplate,
@@ -57,6 +59,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char(' ') => KeyAction::DropMarker,
             Char('t') | Char('T') => KeyAction::MarkAndOpenTakeNaming,
             Char('n') | Char('N') => KeyAction::OpenRetroactiveTakeNaming,
+            Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::OpenTakes
+            }
             Char('p') | Char('P') => KeyAction::TogglePause,
             Char('[') => KeyAction::ScrollStripsLeft,
             Char(']') => KeyAction::ScrollStripsRight,
@@ -68,6 +73,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Esc | Char('r') | Char('R') => KeyAction::OpenConfirmStop,
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
             Char('n') | Char('N') => KeyAction::OpenRetroactiveTakeNaming,
+            Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::OpenTakes
+            }
             Char('p') | Char('P') => KeyAction::TogglePause,
             Char('[') => KeyAction::ScrollStripsLeft,
             Char(']') => KeyAction::ScrollStripsRight,
@@ -89,6 +97,7 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char('c') | Char('C') => KeyAction::OpenChannelPicker,
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
             Char('n') | Char('N') => KeyAction::OpenRetroactiveTakeNaming,
+            Char('l') | Char('L') => KeyAction::OpenTakes,
             Char('[') => KeyAction::ScrollStripsLeft,
             Char(']') => KeyAction::ScrollStripsRight,
             Char('?') => KeyAction::OpenHelp,
@@ -124,6 +133,10 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             {
                 view.open_take_naming(TakeNaming::retroactive(segment));
             }
+        }
+        KeyAction::OpenTakes => {
+            let modal = TakesModal::new(app.session.timeline());
+            view.open_modal(ActiveModal::Takes(modal));
         }
         KeyAction::DeleteLastMarker => fire(Action::DeleteLastMarker, app),
         KeyAction::TogglePause => fire(Action::TogglePause, app),
@@ -191,6 +204,37 @@ mod tests {
         assert_eq!(
             decide_with_state(TransportMode::Idle, key(KeyCode::Char('c'))),
             KeyAction::OpenChannelPicker
+        );
+    }
+
+    #[test]
+    fn l_opens_takes_while_idle_recording_or_paused() {
+        for mode in [
+            TransportMode::Idle,
+            TransportMode::Recording,
+            TransportMode::Paused,
+        ] {
+            assert_eq!(
+                decide_with_state(mode, key(KeyCode::Char('l'))),
+                KeyAction::OpenTakes,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn l_does_nothing_while_playing() {
+        assert_eq!(
+            decide_with_state(TransportMode::Playing, key(KeyCode::Char('l'))),
+            KeyAction::None
+        );
+    }
+
+    #[test]
+    fn ctrl_l_still_loads_template_when_idle() {
+        assert_eq!(
+            decide_with_state(TransportMode::Idle, ctrl(KeyCode::Char('l'))),
+            KeyAction::OpenLoadTemplate
         );
     }
 

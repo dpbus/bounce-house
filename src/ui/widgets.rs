@@ -5,6 +5,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
 use crate::channel::Channel;
+use crate::timeline::BounceStatus;
 use crate::ui::text_input::TextInput;
 
 const MIN_DB: f32 = -45.0;
@@ -382,6 +383,18 @@ pub fn input_with_cursor(input: &TextInput, base: Style) -> Vec<Span<'static>> {
         spans.push(Span::styled(after.to_string(), base));
     }
     spans
+}
+
+/// Glyph for a take's bounce progress. `tick` drives the spinner.
+pub fn bounce_status_span(status: BounceStatus, tick: u64) -> Span<'static> {
+    match status {
+        BounceStatus::Pending => Span::styled("◌", Style::default().fg(Color::DarkGray)),
+        BounceStatus::Bouncing => {
+            Span::styled(spinner_glyph(tick), Style::default().fg(Color::White))
+        }
+        BounceStatus::Done => Span::styled("✓", Style::default().fg(Color::Green)),
+        BounceStatus::Failed => Span::styled("✗", Style::default().fg(Color::Red)),
+    }
 }
 
 pub fn mmss(secs: u64) -> String {
