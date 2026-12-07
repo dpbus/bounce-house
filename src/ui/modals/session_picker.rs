@@ -2,7 +2,6 @@ use std::cell::Cell;
 use std::io;
 use std::path::PathBuf;
 
-use chrono::NaiveDateTime;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
@@ -12,7 +11,7 @@ use crate::dispatch::{Action, DispatchError, dispatch};
 use crate::session::{self, Session};
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
-use crate::ui::widgets::{dim_status, key_hint, modal};
+use crate::ui::widgets::{dim_status, key_hint, modal, session_date_label};
 
 const WHEN_WIDTH: usize = 20;
 const LENGTH_WIDTH: usize = 9;
@@ -145,7 +144,7 @@ impl From<&Session> for SessionEntry {
         let takes = session.timeline().takes().len();
         Self {
             dir: session.dir().to_path_buf(),
-            when: when_label(&session.name),
+            when: session_date_label(&session.name),
             length: session.end_sample().map_or_else(
                 || "unfinished".to_string(),
                 |end| hmmss(session.timeline().secs_at(end)),
@@ -156,14 +155,6 @@ impl From<&Session> for SessionEntry {
             },
         }
     }
-}
-
-/// "Thu Dec 3  8:14pm" from a session's timestamp name; the raw name if
-/// it isn't one.
-fn when_label(name: &str) -> String {
-    NaiveDateTime::parse_from_str(name, "%Y-%m-%d-%H%M%S")
-        .map(|t| t.format("%a %b %-d  %-I:%M%P").to_string())
-        .unwrap_or_else(|_| name.to_string())
 }
 
 /// "1:52:10" past an hour, "52:10" under.
@@ -219,17 +210,6 @@ fn entry_line(entry: &SessionEntry, focused: bool, is_open: bool) -> Line<'stati
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn when_label_formats_timestamp_names() {
-        assert_eq!(when_label("2026-12-03-201400"), "Thu Dec 3  8:14pm");
-        assert_eq!(when_label("2026-11-26-090500"), "Thu Nov 26  9:05am");
-    }
-
-    #[test]
-    fn when_label_falls_back_to_raw_name() {
-        assert_eq!(when_label("my-session"), "my-session");
-    }
 
     #[test]
     fn hmmss_adds_hours_only_when_needed() {

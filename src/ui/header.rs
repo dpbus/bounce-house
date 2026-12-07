@@ -4,7 +4,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::App;
 use crate::ui::view::View;
-use crate::ui::widgets::truncate_with_ellipsis;
+use crate::ui::widgets::{session_date_label, truncate_with_ellipsis};
 
 /// Width reserved for the right column where flash messages render.
 const RIGHT_COL_WIDTH: u16 = 36;
@@ -23,9 +23,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
 
 fn status_line(app: &App, view: &View) -> Line<'static> {
     let mut spans = session_duration_spans(view);
-    if let Some(folder) = recording_folder(app) {
+    if app.session.has_recording() {
         spans.extend(separator());
-        spans.push(Span::raw(folder));
+        if app.session.is_reopened() {
+            spans.push(Span::styled(
+                "Reviewing  ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        spans.push(Span::raw(session_date_label(&app.session.name)));
     }
     Line::from(spans)
 }
@@ -45,12 +53,6 @@ fn session_duration_spans(view: &View) -> Vec<Span<'static>> {
             secs % 60
         )),
     ]
-}
-
-fn recording_folder(app: &App) -> Option<String> {
-    app.session
-        .has_recording()
-        .then(|| app.session.name.clone())
 }
 
 fn flash_line(view: &View) -> Option<Line<'static>> {

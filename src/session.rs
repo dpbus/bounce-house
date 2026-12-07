@@ -37,6 +37,9 @@ pub struct Session {
     /// their late Done events mean stale audio to delete.
     #[serde(skip)]
     merged_away_takes: HashSet<Uuid>,
+    /// Opened from disk rather than recorded this run.
+    #[serde(skip)]
+    reopened: bool,
 }
 
 impl Session {
@@ -53,6 +56,7 @@ impl Session {
             end_sample: None,
             timeline: Timeline::new(sample_rate),
             merged_away_takes: HashSet::new(),
+            reopened: false,
         }
     }
 
@@ -65,7 +69,14 @@ impl Session {
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         session.dir = dir.to_path_buf();
         session.bounces_dir = settings.bounces_dir.join(&session.name);
+        session.reopened = true;
         Ok(session)
+    }
+
+    /// True for a past session opened from disk, as opposed to one
+    /// recorded since the app started.
+    pub fn is_reopened(&self) -> bool {
+        self.reopened
     }
 
     /// Whether any take is still waiting on, or in the middle of, a bounce.
@@ -795,6 +806,8 @@ mod tests {
             saved.recording_track_paths()
         );
         assert_eq!(loaded.timeline().takes()[0].name, "Verse");
+        assert!(loaded.is_reopened());
+        assert!(!saved.is_reopened());
     }
 
     fn write_track(path: &Path, frames: usize) {

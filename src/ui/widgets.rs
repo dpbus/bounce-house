@@ -397,6 +397,14 @@ pub fn bounce_status_span(status: BounceStatus, tick: u64) -> Span<'static> {
     }
 }
 
+/// "Thu Dec 3  8:14pm" from a session's timestamp name; the raw name
+/// if it isn't one.
+pub fn session_date_label(name: &str) -> String {
+    chrono::NaiveDateTime::parse_from_str(name, "%Y-%m-%d-%H%M%S")
+        .map(|t| t.format("%a %b %-d  %-I:%M%P").to_string())
+        .unwrap_or_else(|_| name.to_string())
+}
+
 pub fn mmss(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
@@ -662,5 +670,19 @@ mod tests {
     fn linear_to_db_fraction_unity_is_band_threshold() {
         let frac = linear_to_db_fraction(1.0);
         assert!((frac - 0.92).abs() < 0.001);
+    }
+
+    #[test]
+    fn session_when_formats_timestamp_names() {
+        assert_eq!(session_date_label("2026-12-03-201400"), "Thu Dec 3  8:14pm");
+        assert_eq!(
+            session_date_label("2026-11-26-090500"),
+            "Thu Nov 26  9:05am"
+        );
+    }
+
+    #[test]
+    fn session_when_falls_back_to_raw_name() {
+        assert_eq!(session_date_label("my-session"), "my-session");
     }
 }
