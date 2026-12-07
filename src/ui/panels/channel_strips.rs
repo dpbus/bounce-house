@@ -5,10 +5,35 @@ use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 
 use crate::app::App;
 use crate::channel::Channel;
+use crate::track::Track;
 use crate::ui::widgets::{key_hint, vertical_meter};
 
 const STRIP_WIDTH: u16 = 14;
 const METER_WIDTH: usize = 3;
+
+/// What one strip shows: an armed device channel while live, or a track
+/// already recorded in the session being reviewed.
+enum Strip<'a> {
+    Live(&'a Channel),
+    Recorded(&'a Track),
+}
+
+fn strips(app: &App) -> Vec<Strip<'_>> {
+    if app.is_reviewing() {
+        app.session.tracks().iter().map(Strip::Recorded).collect()
+    } else {
+        app.mixer.armed_channels().map(Strip::Live).collect()
+    }
+}
+
+/// How many strips the panel has to show, for scrolling.
+pub fn strip_count(app: &App) -> usize {
+    if app.is_reviewing() {
+        app.session.tracks().len()
+    } else {
+        app.mixer.armed_channels().count()
+    }
+}
 
 pub struct ChannelStrips {
     offset: usize,
@@ -37,8 +62,7 @@ impl ChannelStrips {
     }
 
     pub fn draw(&self, frame: &mut Frame, area: Rect, app: &App) {
-        let channels: Vec<&Channel> = app.mixer.channels.iter().filter(|c| c.armed).collect();
-        let total = app.mixer.input_device.channel_count();
+        let strips = strips(app);
 
         let block = Block::default()
             .borders(Borders::ALL)
@@ -48,7 +72,7 @@ impl ChannelStrips {
 
         // When the list overflows the panel, reserve 1 col on each side
         // for the scroll chevrons so strips and chevrons never collide.
-        let needs_scroll = channels.len() > (inner.width / STRIP_WIDTH) as usize;
+        let needs_scroll = strips.len() > (inner.width / STRIP_WIDTH) as usize;
         let strip_area = if needs_scroll {
             Rect::new(
                 inner.x + 1,
@@ -62,14 +86,21 @@ impl ChannelStrips {
 
         let capacity = (strip_area.width / STRIP_WIDTH) as usize;
         self.last_capacity.set(capacity);
-        let max_offset = channels.len().saturating_sub(capacity);
+        let max_offset = strips.len().saturating_sub(capacity);
         let offset = self.offset.min(max_offset);
-        let end = (offset + capacity).min(channels.len());
+        let end = (offset + capacity).min(strips.len());
         let off_left = offset;
-        let off_right = channels.len().saturating_sub(end);
+        let off_right = strips.len().saturating_sub(end);
 
-        let title = format!(" Channels — {}/{} armed ", channels.len(), total);
-        frame.render_widget(block.title(title).title(title_hint()), area);
+        let (title, hint) = if app.is_reviewing() {
+            let title = format!(" Tracks — {} recorded ", strips.len());
+            (title, title_hint(&[("[]", "scroll ")]))
+        } else {
+            let total = app.mixer.input_device.channel_count();
+            let title = format!(" Channels — {}/{} armed ", strips.len(), total);
+            (title, title_hint(&[("C", "select  "), ("[]", "scroll ")]))
+        };
+        frame.render_widget(block.title(title).title(hint), area);
 
         if off_left > 0 {
             draw_edge_chevrons(frame, inner.x, inner, "◀");
@@ -78,24 +109,28 @@ impl ChannelStrips {
             draw_edge_chevrons(frame, inner.x + inner.width - 1, inner, "▶");
         }
 
-        let visible = &channels[offset..end];
+        let visible = &strips[offset..end];
         let constraints: Vec<Constraint> =
             std::iter::repeat_n(Constraint::Length(STRIP_WIDTH), visible.len()).collect();
-        let strips = Layout::default()
+        let strip_areas = Layout::default()
             .direction(Direction::Horizontal)
             .constraints(constraints)
             .split(strip_area);
 
-        for (i, channel) in visible.iter().enumerate() {
-            channel_strip(frame, strips[i], channel, app);
+        for (strip, area) in visible.iter().zip(strip_areas.iter()) {
+            match strip {
+                Strip::Live(channel) => channel_strip(frame, *area, channel, app),
+                Strip::Recorded(track) => track_strip(frame, *area, track),
+            }
         }
     }
 }
 
-fn title_hint() -> Line<'static> {
-    let mut spans = Vec::new();
-    spans.extend(key_hint("C", "select  ", Color::Cyan));
-    spans.extend(key_hint("[]", "scroll ", Color::Cyan));
+fn title_hint(hints: &[(&str, &str)]) -> Line<'static> {
+    let spans: Vec<Span> = hints
+        .iter()
+        .flat_map(|(key, label)| key_hint(key, label, Color::Cyan))
+        .collect();
     Line::from(spans).right_aligned()
 }
 
@@ -152,6 +187,25 @@ fn channel_strip(frame: &mut Frame, area: Rect, channel: &Channel, app: &App) {
         .style(Style::default().fg(Color::DarkGray))
         .alignment(Alignment::Center);
     frame.render_widget(label, chunks[2]);
+}
+
+/// A recorded track: no arm state and no live level, just which input
+/// it came from and what it was called when it was recorded.
+fn track_strip(frame: &mut Frame, area: Rect, track: &Track) {
+    let chunks = strip_chunks(area);
+    let meter = vertical_meter(0.0, None, METER_WIDTH, chunks[0].height as usize, true);
+    frame.render_widget(
+        Paragraph::new(meter).alignment(Alignment::Center),
+        chunks[0],
+    );
+    frame.render_widget(
+        Paragraph::new(format!("Ch {:>2}", track.index)).alignment(Alignment::Center),
+        chunks[1],
+    );
+    frame.render_widget(
+        Paragraph::new(track.label.as_deref().unwrap_or("—")).alignment(Alignment::Center),
+        chunks[2],
+    );
 }
 
 fn strip_chunks(area: Rect) -> std::rc::Rc<[Rect]> {

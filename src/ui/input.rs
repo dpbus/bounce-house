@@ -7,6 +7,7 @@ use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
     SessionPickerModal, SettingsModal, TakesModal,
 };
+use crate::ui::panels::channel_strips;
 use crate::ui::view::View;
 
 pub enum Outcome {
@@ -22,7 +23,7 @@ pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
 /// Decisions made by inspecting key + current state. Kept separate
 /// from `apply` so `decide` is testable against `&App` without needing
 /// the mutable plumbing.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyAction {
     None,
     StartRecording,
@@ -48,17 +49,19 @@ enum KeyAction {
 }
 
 fn decide(app: &App, key: KeyEvent) -> KeyAction {
-    gate_recording(
+    gate_recorded_session(
         decide_with_state(app.transport.mode(), key),
         app.session.has_recording(),
     )
 }
 
-/// Stop is final: once a session holds a recording, R does nothing and
-/// Ctrl+N starts the next session.
-fn gate_recording(action: KeyAction, has_recording: bool) -> KeyAction {
+/// Once a session holds a recording, R and the channel picker do
+/// nothing (Stop is final).
+fn gate_recorded_session(action: KeyAction, has_recording: bool) -> KeyAction {
     match action {
-        KeyAction::StartRecording if has_recording => KeyAction::None,
+        KeyAction::StartRecording | KeyAction::OpenChannelPicker if has_recording => {
+            KeyAction::None
+        }
         action => action,
     }
 }
@@ -191,7 +194,7 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::ScrollStripsLeft => view.channel_strips.scroll_left(1),
         KeyAction::ScrollStripsRight => view
             .channel_strips
-            .scroll_right(1, app.mixer.armed_channels().count()),
+            .scroll_right(1, channel_strips::strip_count(app)),
     }
 }
 
@@ -265,17 +268,13 @@ mod tests {
     }
 
     #[test]
-    fn r_is_ignored_once_the_session_has_a_recording() {
+    fn r_and_channel_picker_are_ignored_once_the_session_has_a_recording() {
+        for action in [KeyAction::StartRecording, KeyAction::OpenChannelPicker] {
+            assert_eq!(gate_recorded_session(action, true), KeyAction::None);
+            assert_eq!(gate_recorded_session(action, false), action);
+        }
         assert_eq!(
-            gate_recording(KeyAction::StartRecording, true),
-            KeyAction::None
-        );
-        assert_eq!(
-            gate_recording(KeyAction::StartRecording, false),
-            KeyAction::StartRecording
-        );
-        assert_eq!(
-            gate_recording(KeyAction::OpenTakes, true),
+            gate_recorded_session(KeyAction::OpenTakes, true),
             KeyAction::OpenTakes
         );
     }
