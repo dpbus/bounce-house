@@ -10,6 +10,7 @@ pub enum Kind {
     Record,
     Stop,
     Pause,
+    Resume,
     Mark,
     Unmark,
     NameTake,
@@ -29,6 +30,7 @@ pub enum Unavailable {
     NotWhilePlaying,
     NotRecording,
     Paused,
+    NotPaused,
     AlreadyRecorded,
     NothingArmed,
     NoSegments,
@@ -44,6 +46,7 @@ impl fmt::Display for Unavailable {
             Unavailable::NotWhilePlaying => "stop playback first",
             Unavailable::NotRecording => "not recording",
             Unavailable::Paused => "paused: P to resume",
+            Unavailable::NotPaused => "not paused",
             Unavailable::AlreadyRecorded => "recorded: ^N for a new session",
             Unavailable::NothingArmed => "no channels armed: C to arm",
             Unavailable::NoSegments => "no segments yet: Space to mark",
@@ -107,7 +110,9 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::Record if playing => Some(NotWhilePlaying),
         Kind::Record if facts.recorded => Some(AlreadyRecorded),
         Kind::Record if !facts.armed => Some(NothingArmed),
-        Kind::Stop | Kind::Pause if !rolling => Some(NotRecording),
+        Kind::Stop | Kind::Pause | Kind::Resume if !rolling => Some(NotRecording),
+        Kind::Pause if paused => Some(Paused),
+        Kind::Resume if !paused => Some(NotPaused),
         Kind::Mark if paused => Some(Paused),
         Kind::Mark if !rolling => Some(NotRecording),
         Kind::Unmark if !rolling => Some(NotRecording),
@@ -177,6 +182,21 @@ mod tests {
             assert_eq!(check(kind, recording()), Ok(()));
             assert_eq!(check(kind, reviewing()), Err(Unavailable::NotRecording));
         }
+    }
+
+    #[test]
+    fn pause_and_resume_each_work_one_way() {
+        let paused = Facts {
+            mode: TransportMode::Paused,
+            ..recording()
+        };
+        assert_eq!(check(Kind::Pause, recording()), Ok(()));
+        assert_eq!(check(Kind::Pause, paused), Err(Unavailable::Paused));
+        assert_eq!(check(Kind::Resume, paused), Ok(()));
+        assert_eq!(
+            check(Kind::Resume, recording()),
+            Err(Unavailable::NotPaused)
+        );
     }
 
     #[test]

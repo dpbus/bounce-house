@@ -54,7 +54,8 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             view.open_modal(ActiveModal::Takes(modal));
         }
         KeyAction::DeleteLastMarker => fire(Action::DeleteLastMarker, app),
-        KeyAction::TogglePause => fire(Action::TogglePause, app),
+        KeyAction::Pause => fire(Action::Pause, app),
+        KeyAction::Resume => fire(Action::Resume, app),
         KeyAction::OpenChannelPicker => {
             view.open_modal(ActiveModal::ChannelPicker(ChannelPickerModal::new()));
         }
@@ -322,10 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn recording_p_toggles_pause() {
+    fn recording_p_pauses() {
         assert_eq!(
             action_for(TransportMode::Recording, key(KeyCode::Char('p'))),
-            KeyAction::TogglePause
+            KeyAction::Pause
         );
     }
 
@@ -380,10 +381,10 @@ mod tests {
     }
 
     #[test]
-    fn paused_p_toggles_pause() {
+    fn paused_p_resumes() {
         assert_eq!(
             action_for(TransportMode::Paused, key(KeyCode::Char('p'))),
-            KeyAction::TogglePause
+            KeyAction::Resume
         );
     }
 

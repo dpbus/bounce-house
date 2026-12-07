@@ -100,14 +100,15 @@ impl Transport {
         self.take_capture()?.stop(session)
     }
 
-    pub fn toggle_pause(&mut self) {
-        let Some(capture) = self.capture_mut() else {
-            return;
-        };
-        if capture.is_paused() {
-            capture.resume();
-        } else {
+    pub fn pause(&mut self) {
+        if let Some(capture) = self.capture_mut() {
             capture.pause();
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if let Some(capture) = self.capture_mut() {
+            capture.resume();
         }
     }
 

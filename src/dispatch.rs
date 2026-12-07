@@ -9,7 +9,8 @@ use crate::timeline::MergeDirection;
 pub enum Action {
     StartRecording,
     StopRecording,
-    TogglePause,
+    Pause,
+    Resume,
     TogglePlayback,
     PlaySegment {
         segment: usize,
@@ -42,7 +43,8 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
     match action {
         Action::StartRecording => app.start_recording()?,
         Action::StopRecording => app.stop_recording(),
-        Action::TogglePause => app.toggle_pause(),
+        Action::Pause => app.pause()?,
+        Action::Resume => app.resume()?,
         Action::TogglePlayback => toggle_playback(app),
         Action::PlaySegment { segment } => app.play_segment(segment),
         Action::StopPlayback => app.transport.stop_playback(),

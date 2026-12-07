@@ -339,8 +339,16 @@ impl App {
         self.mixer.set_label(channel_index, label);
     }
 
-    pub fn toggle_pause(&mut self) {
-        self.transport.toggle_pause();
+    pub fn pause(&mut self) -> Result<(), AppError> {
+        self.check(Kind::Pause)?;
+        self.transport.pause();
+        Ok(())
+    }
+
+    pub fn resume(&mut self) -> Result<(), AppError> {
+        self.check(Kind::Resume)?;
+        self.transport.resume();
+        Ok(())
     }
 
     pub fn cycle_waveform_window(&mut self) {
