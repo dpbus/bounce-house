@@ -198,10 +198,7 @@ impl View {
     pub fn handle_key(&mut self, key: KeyEvent, app: &mut App) -> input::Outcome {
         if self.confirm_stop {
             self.confirm_stop = false;
-            if matches!(
-                key.code,
-                KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y')
-            ) {
+            if confirms_stop(key) {
                 fire(Action::StopRecording, app);
             }
             return input::Outcome::Continue;
@@ -268,9 +265,24 @@ fn outer_block(app: &App) -> Block<'static> {
         .border_style(Style::default().fg(color))
 }
 
+/// Only y: Esc then Enter is too easy to hit while backing out of a
+/// dialog, and Stop is final.
+fn confirms_stop(key: KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_y_confirms_stop() {
+        let key = |code| KeyEvent::from(code);
+        assert!(confirms_stop(key(KeyCode::Char('y'))));
+        assert!(confirms_stop(key(KeyCode::Char('Y'))));
+        assert!(!confirms_stop(key(KeyCode::Enter)));
+        assert!(!confirms_stop(key(KeyCode::Esc)));
+    }
 
     #[test]
     fn new_view_has_no_active_overlays() {

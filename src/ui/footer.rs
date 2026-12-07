@@ -20,10 +20,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
 
 fn left(app: &App, view: &View) -> Line<'static> {
     if view.confirm_stop_active() {
-        return confirm_overlay_line("Stop recording?");
+        return confirm_overlay_line("Stop recording? It can't be resumed.", "y");
     }
     if view.confirm_quit_active() {
-        return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()));
+        return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()), "Enter");
     }
     let ok = |kind| app.check(kind).is_ok();
     let mut spans = Vec::new();
@@ -108,14 +108,14 @@ fn quit_prompt(bounces_in_flight: usize) -> String {
     }
 }
 
-fn confirm_overlay_line(prompt: &str) -> Line<'static> {
+fn confirm_overlay_line(prompt: &str, yes_key: &str) -> Line<'static> {
     let mut spans = vec![Span::styled(
         format!("{}  ", prompt),
         Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
     )];
-    spans.extend(key_hint("Enter", "yes  ", Color::Cyan));
+    spans.extend(key_hint(yes_key, "yes  ", Color::Cyan));
     spans.extend(key_hint("any other key", "no", Color::DarkGray));
     Line::from(spans)
 }
