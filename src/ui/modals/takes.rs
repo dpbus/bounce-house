@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
@@ -6,6 +7,7 @@ use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::App;
 use crate::dispatch::{Action, fire};
+use crate::playback::Playback;
 use crate::timeline::{MergeDirection, MergePlan, Take, Timeline};
 use crate::ui::ModalOutcome;
 use crate::ui::text_input::TextInput;
@@ -17,13 +19,13 @@ use crate::ui::widgets::{
 
 /// Fits "112:30 – 115:02", long enough for a multi-hour practice.
 const SPAN_WIDTH: usize = 15;
-const NAME_WIDTH: usize = 26;
+const NAME_WIDTH: usize = 28;
 /// Take names quoted in the merge message line.
 const MESSAGE_NAME_WIDTH: usize = 14;
 const H_MARGIN: u16 = 4;
 const V_MARGIN: u16 = 2;
-// pointer(2) + glyph(2) + span + gap(2) + name + gap(2) + status(1)
-const ROW_WIDTH: u16 = 2 + 2 + SPAN_WIDTH as u16 + 2 + NAME_WIDTH as u16 + 2 + 1;
+// pointer(2) + glyph(2) + span + gap(2) + name + play(2) + gap(1) + status(1)
+const ROW_WIDTH: u16 = 2 + 2 + SPAN_WIDTH as u16 + 2 + NAME_WIDTH as u16 + 2 + 1 + 1;
 const CONTENT_WIDTH: u16 = ROW_WIDTH + H_MARGIN * 2;
 const MAX_VISIBLE_ROWS: u16 = 16;
 // margins + gap + message + hints
@@ -98,6 +100,10 @@ impl TakesModal {
         let rows = segment_rows(app.session.timeline());
         match key.code {
             KeyCode::Esc | KeyCode::Char('l') | KeyCode::Char('L') => return ModalOutcome::Close,
+            KeyCode::Char(' ') if can_play(app) && self.cursor < rows.len() => {
+                let playing = playing_index(&rows, playing_range(app));
+                fire(space_action(self.cursor, playing), app);
+            }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.cursor = self.cursor.saturating_sub(1);
             }
@@ -197,6 +203,7 @@ impl TakesModal {
         let timeline = app.session.timeline();
         let rows = segment_rows(timeline);
         let plan = self.merge_plan(timeline);
+        let playing = playing_index(&rows, playing_range(app));
         let list_height = (rows.len() as u16).clamp(1, MAX_VISIBLE_ROWS);
         let inner = modal(frame, "Takes", CONTENT_WIDTH, list_height + CHROME_ROWS);
 
@@ -222,7 +229,7 @@ impl TakesModal {
         } else {
             let (lines, selected) = match &plan {
                 Some(plan) => (preview_lines(&rows, plan, timeline), plan.merged_segment),
-                None => (self.row_lines(&rows, timeline), self.cursor),
+                None => (self.row_lines(&rows, timeline, playing), self.cursor),
             };
             let items: Vec<ListItem> = lines.into_iter().map(ListItem::new).collect();
             let mut state = ListState::default()
@@ -242,12 +249,17 @@ impl TakesModal {
         };
         frame.render_widget(Paragraph::new(message).centered(), chunks[2]);
         frame.render_widget(
-            Paragraph::new(self.hints_line(&rows, timeline)).centered(),
+            Paragraph::new(self.hints_line(&rows, timeline, playing, can_play(app))).centered(),
             chunks[3],
         );
     }
 
-    fn row_lines(&self, rows: &[SegmentRow], timeline: &Timeline) -> Vec<Line<'static>> {
+    fn row_lines(
+        &self,
+        rows: &[SegmentRow],
+        timeline: &Timeline,
+        playing: Option<usize>,
+    ) -> Vec<Line<'static>> {
         rows.iter()
             .enumerate()
             .map(|(i, row)| {
@@ -256,12 +268,18 @@ impl TakesModal {
                     Mode::Editing(input) if focused => Some(input),
                     _ => None,
                 };
-                row_line(row, timeline, focused, editing)
+                row_line(row, timeline, focused, editing, playing == Some(i))
             })
             .collect()
     }
 
-    fn hints_line(&self, rows: &[SegmentRow], timeline: &Timeline) -> Line<'static> {
+    fn hints_line(
+        &self,
+        rows: &[SegmentRow],
+        timeline: &Timeline,
+        playing: Option<usize>,
+        can_play: bool,
+    ) -> Line<'static> {
         let mut spans = Vec::new();
         match &self.mode {
             Mode::Browse => {
@@ -271,7 +289,17 @@ impl TakesModal {
                 } else {
                     "name  "
                 };
-                spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
+                let space = if playing == Some(self.cursor) {
+                    "stop  "
+                } else {
+                    "play  "
+                };
+                spans.extend(key_hint_when(
+                    can_play && !rows.is_empty(),
+                    "Space",
+                    space,
+                    Color::Cyan,
+                ));
                 spans.extend(key_hint("Enter", enter, Color::Cyan));
                 spans.extend(key_hint_when(rows.len() > 1, "M", "merge  ", Color::Cyan));
                 spans.extend(key_hint("Esc", "close", Color::Cyan));
@@ -309,6 +337,29 @@ impl TakesModal {
             }
         }
         Line::from(spans)
+    }
+}
+
+/// Playback only runs from idle, so not while recording or paused.
+fn can_play(app: &App) -> bool {
+    !app.transport.is_recording()
+}
+
+fn playing_range(app: &App) -> Option<&Range<u64>> {
+    app.transport.playback().map(Playback::range)
+}
+
+fn playing_index(rows: &[SegmentRow], playing: Option<&Range<u64>>) -> Option<usize> {
+    let playing = playing?;
+    rows.iter()
+        .position(|r| r.start_sample == playing.start && r.end_sample == playing.end)
+}
+
+fn space_action(cursor: usize, playing: Option<usize>) -> Action {
+    if playing == Some(cursor) {
+        Action::StopPlayback
+    } else {
+        Action::PlaySegment { segment: cursor }
     }
 }
 
@@ -350,7 +401,7 @@ fn preview_lines(rows: &[SegmentRow], plan: &MergePlan, timeline: &Timeline) -> 
         .filter_map(|(i, row)| match i {
             i if i == plan.merged_segment => Some(merged_line(plan, timeline)),
             i if i == plan.merged_segment + 1 => None,
-            _ => Some(row_line(row, timeline, false, None)),
+            _ => Some(row_line(row, timeline, false, None, false)),
         })
         .collect()
 }
@@ -413,9 +464,10 @@ fn take_glyph(take: Option<&Take>) -> Span<'static> {
     }
 }
 
+/// Padded to the name column so the play marker lines up.
 fn unnamed(style: Style) -> Span<'static> {
     Span::styled(
-        "unnamed",
+        format!("{:<NAME_WIDTH$}", "unnamed"),
         style.fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
     )
 }
@@ -425,6 +477,7 @@ fn row_line(
     timeline: &Timeline,
     focused: bool,
     editing: Option<&TextInput>,
+    playing: bool,
 ) -> Line<'static> {
     let pointer = if focused { "▸ " } else { "  " };
     let mut spans = vec![
@@ -449,10 +502,18 @@ fn row_line(
     match row.take {
         Some(take) => {
             let name = truncate_with_ellipsis(&take.name, NAME_WIDTH);
-            spans.push(Span::styled(format!("{name:<NAME_WIDTH$}  "), name_style));
-            spans.push(bounce_status_span(take.bounce_status, 0));
+            spans.push(Span::styled(format!("{name:<NAME_WIDTH$}"), name_style));
         }
         None => spans.push(unnamed(name_style)),
+    }
+    spans.push(if playing {
+        Span::styled(" ▶", Style::default().fg(Color::Green))
+    } else {
+        Span::raw("  ")
+    });
+    if let Some(take) = row.take {
+        spans.push(Span::raw(" "));
+        spans.push(bounce_status_span(take.bounce_status, 0));
     }
     Line::from(spans)
 }
@@ -471,7 +532,7 @@ fn merged_line(plan: &MergePlan, timeline: &Timeline) -> Line<'static> {
         Some(take) => {
             let name = truncate_with_ellipsis(&take.name, NAME_WIDTH);
             spans.push(Span::styled(
-                format!("{name:<NAME_WIDTH$}  "),
+                format!("{name:<NAME_WIDTH$}   "),
                 highlight.add_modifier(Modifier::BOLD),
             ));
             spans.push(Span::styled("↻", highlight));
@@ -637,5 +698,38 @@ mod tests {
         modal.mode = Mode::Editing(TextInput::new());
         assert!(matches!(modal.finish_edit(), ModalOutcome::Stay));
         assert!(matches!(modal.mode, Mode::Browse));
+    }
+
+    #[test]
+    fn playing_index_matches_the_row_with_the_same_span() {
+        let t = timeline();
+        let rows = segment_rows(&t);
+        assert_eq!(playing_index(&rows, Some(&(48_000..96_000))), Some(1));
+        assert_eq!(playing_index(&rows, Some(&(0..192_000))), None);
+        assert_eq!(playing_index(&rows, None), None);
+    }
+
+    #[test]
+    fn space_plays_the_cursor_row_or_stops_it_if_playing() {
+        assert!(matches!(
+            space_action(2, None),
+            Action::PlaySegment { segment: 2 }
+        ));
+        assert!(matches!(
+            space_action(2, Some(1)),
+            Action::PlaySegment { segment: 2 }
+        ));
+        assert!(matches!(space_action(2, Some(2)), Action::StopPlayback));
+    }
+
+    #[test]
+    fn playing_row_shows_a_play_marker() {
+        let t = timeline();
+        let rows = segment_rows(&t);
+        let playing = line_text(&row_line(&rows[1], &t, false, None, true));
+        let idle = line_text(&row_line(&rows[1], &t, false, None, false));
+        assert!(playing.contains('▶'), "{playing}");
+        assert!(!idle.contains('▶'), "{idle}");
+        assert_eq!(playing.chars().count(), idle.chars().count());
     }
 }

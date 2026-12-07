@@ -11,6 +11,10 @@ pub enum Action {
     StopRecording,
     TogglePause,
     TogglePlayback,
+    PlaySegment {
+        segment: usize,
+    },
+    StopPlayback,
     DropMarker,
     DeleteLastMarker,
     CreateTake {
@@ -56,6 +60,8 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), DispatchError> {
         Action::StopRecording => app.stop_recording(),
         Action::TogglePause => app.toggle_pause(),
         Action::TogglePlayback => toggle_playback(app),
+        Action::PlaySegment { segment } => app.play_segment(segment),
+        Action::StopPlayback => app.transport.stop_playback(),
         Action::DropMarker => app.drop_marker(),
         Action::DeleteLastMarker => app.delete_last_marker(),
         Action::CreateTake { segment, name } => app.create_take(segment, &name),

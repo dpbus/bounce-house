@@ -64,6 +64,18 @@ impl App {
         self.mixer.evict_old_history();
     }
 
+    /// Plays one segment, replacing whatever is playing. No-op while
+    /// recording, since playback only runs from idle.
+    pub fn play_segment(&mut self, segment: usize) {
+        let Some((start, end)) = self.session.timeline().segments().nth(segment) else {
+            return;
+        };
+        self.transport.stop_playback();
+        let _ = self
+            .transport
+            .start_playback(&self.session, &self.mixer, start..end);
+    }
+
     fn stop_finished_playback(&mut self) {
         if self.transport.playback().is_some_and(Playback::is_finished) {
             self.transport.stop_playback();

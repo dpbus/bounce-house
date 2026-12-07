@@ -104,6 +104,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
         },
         TransportMode::Playing => match key.code {
             Char(' ') | Esc => KeyAction::TogglePlayback,
+            Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::OpenTakes
+            }
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
             Char('?') => KeyAction::OpenHelp,
             _ => KeyAction::None,
@@ -221,10 +224,10 @@ mod tests {
     }
 
     #[test]
-    fn l_does_nothing_while_playing() {
+    fn l_opens_takes_while_playing() {
         assert_eq!(
             decide_with_state(TransportMode::Playing, key(KeyCode::Char('l'))),
-            KeyAction::None
+            KeyAction::OpenTakes
         );
     }
 

@@ -74,7 +74,8 @@ fn left(app: &App, view: &View) -> Line<'static> {
             spans.extend(key_hint_when(segments, "L", "takes", Color::Cyan));
         }
         TransportMode::Playing => {
-            spans.extend(key_hint("Space", "stop", Color::Cyan));
+            spans.extend(key_hint("Space", "stop  ", Color::Cyan));
+            spans.extend(key_hint("L", "takes", Color::Cyan));
         }
     }
     Line::from(spans)
