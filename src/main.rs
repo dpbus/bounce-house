@@ -17,6 +17,7 @@ mod player;
 mod recorder;
 mod scene;
 mod session;
+mod session_files;
 mod settings;
 mod template;
 mod timeline;

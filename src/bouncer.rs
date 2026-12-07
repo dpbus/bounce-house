@@ -34,7 +34,7 @@ impl Bouncer {
         self.pool.dispatch(BounceJob {
             take,
             sample_rate: session.sample_rate(),
-            bounces_dir: session.bounces_dir.clone(),
+            bounces_dir: session.files().bounces().to_path_buf(),
             track_files: session.recording_track_paths(),
             durable,
         });

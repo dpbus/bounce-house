@@ -26,26 +26,16 @@ pub fn expand_home_dir(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Picks an unused MP3 path in `dir`. Sanitizes `name`, prepends
-/// `prefix` if any, then appends `-2`, `-3`, ... until the path
-/// doesn't exist on disk.
+/// Picks an unused MP3 path in `dir`. Sanitizes `name`, then appends
+/// `-2`, `-3`, ... until the path doesn't exist on disk.
 /// `own` is a file the caller is renaming: its path counts as free,
 /// since case-insensitive filesystems see `verse.mp3` as `Verse.mp3`.
-pub fn unique_mp3_path(
-    dir: &Path,
-    prefix: Option<&str>,
-    name: &str,
-    own: Option<&Path>,
-) -> PathBuf {
+pub fn unique_mp3_path(dir: &Path, name: &str, own: Option<&Path>) -> PathBuf {
     let trimmed = name.trim();
-    let safe = if trimmed.is_empty() {
+    let stem = if trimmed.is_empty() {
         "take".to_string()
     } else {
         filename_safe(trimmed)
-    };
-    let stem = match prefix {
-        Some(p) if !p.is_empty() => format!("{}_{}", p, safe),
-        _ => safe,
     };
     let is_free = |path: &Path| !path.exists() || own.is_some_and(|own| is_same_file(own, path));
     let base = dir.join(format!("{}.mp3", stem));
@@ -113,29 +103,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let own = dir.path().join("verse.mp3");
         std::fs::write(&own, b"").unwrap();
-        let path = unique_mp3_path(dir.path(), None, "verse", Some(&own));
+        let path = unique_mp3_path(dir.path(), "verse", Some(&own));
         assert_eq!(path, own);
     }
 
     #[test]
-    fn unique_mp3_path_uses_take_name_when_no_prefix() {
+    fn unique_mp3_path_uses_take_name() {
         let dir = tempdir().unwrap();
-        let path = unique_mp3_path(dir.path(), None, "verse", None);
+        let path = unique_mp3_path(dir.path(), "verse", None);
         assert_eq!(path, dir.path().join("verse.mp3"));
-    }
-
-    #[test]
-    fn unique_mp3_path_prepends_prefix_when_provided() {
-        let dir = tempdir().unwrap();
-        let path = unique_mp3_path(dir.path(), Some("session1"), "verse", None);
-        assert_eq!(path, dir.path().join("session1_verse.mp3"));
     }
 
     #[test]
     fn unique_mp3_path_appends_counter_on_collision() {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("verse.mp3"), b"existing").unwrap();
-        let path = unique_mp3_path(dir.path(), None, "verse", None);
+        let path = unique_mp3_path(dir.path(), "verse", None);
         assert_eq!(path, dir.path().join("verse-2.mp3"));
     }
 
@@ -144,21 +127,21 @@ mod tests {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("verse.mp3"), b"x").unwrap();
         std::fs::write(dir.path().join("verse-2.mp3"), b"x").unwrap();
-        let path = unique_mp3_path(dir.path(), None, "verse", None);
+        let path = unique_mp3_path(dir.path(), "verse", None);
         assert_eq!(path, dir.path().join("verse-3.mp3"));
     }
 
     #[test]
     fn unique_mp3_path_falls_back_to_take_when_name_blank() {
         let dir = tempdir().unwrap();
-        let path = unique_mp3_path(dir.path(), None, "   ", None);
+        let path = unique_mp3_path(dir.path(), "   ", None);
         assert_eq!(path, dir.path().join("take.mp3"));
     }
 
     #[test]
     fn unique_mp3_path_sanitizes_unsafe_characters() {
         let dir = tempdir().unwrap();
-        let path = unique_mp3_path(dir.path(), None, "take/with/slashes", None);
+        let path = unique_mp3_path(dir.path(), "take/with/slashes", None);
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         assert!(!name.contains('/'), "sanitized name leaked '/': {name}");
     }

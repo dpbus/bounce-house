@@ -8,25 +8,17 @@ use uuid::Uuid;
 
 use crate::bounce::BounceEvent;
 use crate::channel::Channel;
-use crate::paths;
+use crate::session_files::{SessionFiles, session_file_in};
 use crate::settings::Settings;
 use crate::timeline::{BounceStatus, Merge, MergeDirection, Take, Timeline};
 use crate::track::Track;
 use crate::units::SampleRate;
 
-const TRACKS_DIR: &str = "tracks";
-const SESSION_FILE: &str = "session.toml";
-const PEAK_MAP_FILE: &str = "session.peaks";
-
 #[derive(Serialize, Deserialize)]
 pub struct Session {
     pub name: String,
     #[serde(skip)]
-    pub bounces_dir: PathBuf,
-    #[serde(skip)]
-    pub bounces_filename_prefix: Option<String>,
-    #[serde(skip)]
-    dir: PathBuf,
+    files: SessionFiles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_sample: Option<u64>,
     #[serde(flatten)]
@@ -38,13 +30,10 @@ pub struct Session {
 impl Session {
     pub fn new(sample_rate: SampleRate, settings: &Settings) -> Self {
         let name = Local::now().format("%Y-%m-%d-%H%M%S").to_string();
-        let dir = settings.sessions_dir.join(&name);
-        let bounces_dir = settings.bounces_dir.join(&name);
+        let files = SessionFiles::new(settings.sessions_dir.join(&name), &name, settings);
         Session {
             name,
-            dir,
-            bounces_dir,
-            bounces_filename_prefix: None,
+            files,
             tracks: Vec::new(),
             end_sample: None,
             timeline: Timeline::new(sample_rate),
@@ -55,11 +44,10 @@ impl Session {
     /// file: `dir` is where it was found, and the bounces folder is
     /// derived as in `new`.
     pub fn load(dir: &Path, settings: &Settings) -> io::Result<Self> {
-        let text = fs::read_to_string(dir.join(SESSION_FILE))?;
+        let text = fs::read_to_string(session_file_in(dir))?;
         let mut session: Session =
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        session.dir = dir.to_path_buf();
-        session.bounces_dir = settings.bounces_dir.join(&session.name);
+        session.files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
         Ok(session)
     }
 
@@ -83,12 +71,16 @@ impl Session {
         self.timeline.sample_rate()
     }
 
+    pub fn files(&self) -> &SessionFiles {
+        &self.files
+    }
+
     pub fn dir(&self) -> &Path {
-        &self.dir
+        self.files.dir()
     }
 
     pub fn peak_map_path(&self) -> PathBuf {
-        self.dir.join(PEAK_MAP_FILE)
+        self.files.peak_map()
     }
 
     pub fn tracks(&self) -> &[Track] {
@@ -104,14 +96,7 @@ impl Session {
     }
 
     pub fn recording_track_paths(&self) -> Vec<PathBuf> {
-        self.tracks()
-            .iter()
-            .map(|t| self.dir.join(&t.file))
-            .collect()
-    }
-
-    fn track_subpath(channel: &Channel) -> PathBuf {
-        Path::new(TRACKS_DIR).join(track_filename(channel))
+        self.tracks().iter().map(|t| self.files.track(t)).collect()
     }
 
     pub fn last_marker_unbound(&self) -> bool {
@@ -169,12 +154,7 @@ impl Session {
         let (BounceStatus::Done, Some(from)) = (take.bounce_status, &take.bounce_path) else {
             return;
         };
-        let to = paths::unique_mp3_path(
-            &self.bounces_dir,
-            self.bounces_filename_prefix.as_deref(),
-            &take.name,
-            Some(from),
-        );
+        let to = self.files.bounce_for(&take.name, Some(from));
         if fs::rename(from, &to).is_ok() {
             self.timeline.set_bounce_path(take_id, to);
         }
@@ -188,12 +168,7 @@ impl Session {
             let _ = fs::remove_file(part);
             return;
         };
-        let to = paths::unique_mp3_path(
-            &self.bounces_dir,
-            self.bounces_filename_prefix.as_deref(),
-            &take.name,
-            None,
-        );
+        let to = self.files.bounce_for(&take.name, None);
         if fs::rename(part, &to).is_ok() {
             self.timeline.set_bounce_path(take_id, to);
             self.timeline.set_bounce_status(take_id, BounceStatus::Done);
@@ -228,7 +203,7 @@ impl Session {
             .map(|c| Track {
                 index: c.index,
                 label: c.label.clone(),
-                file: Self::track_subpath(c),
+                file: SessionFiles::track_file(c),
             })
             .collect();
         self.tracks = tracks.clone();
@@ -278,12 +253,12 @@ impl Session {
         if !self.has_recording() {
             return;
         }
-        let _ = fs::create_dir_all(&self.dir);
+        let _ = fs::create_dir_all(self.files.dir());
         let toml = match toml::to_string_pretty(self) {
             Ok(s) => s,
             Err(_) => return,
         };
-        let final_path = self.dir.join(SESSION_FILE);
+        let final_path = self.files.session_file();
         let tmp = final_path.with_extension("toml.tmp");
         if fs::write(&tmp, &toml).is_ok() {
             let _ = fs::rename(&tmp, &final_path);
@@ -308,15 +283,6 @@ pub fn list(settings: &Settings) -> io::Result<Vec<Session>> {
     Ok(sessions)
 }
 
-fn track_filename(channel: &Channel) -> String {
-    match channel.label.as_deref().map(str::trim) {
-        Some(label) if !label.is_empty() => {
-            format!("ch{:02}-{}.wav", channel.index, paths::filename_safe(label))
-        }
-        _ => format!("ch{:02}.wav", channel.index),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,9 +301,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let settings = settings_in(dir.path());
         let session = Session::new(SampleRate(48_000), &settings);
-        assert_eq!(session.dir, settings.sessions_dir.join(&session.name));
+        assert_eq!(session.dir(), settings.sessions_dir.join(&session.name));
         assert_eq!(
-            session.bounces_dir,
+            session.files().bounces(),
             settings.bounces_dir.join(&session.name)
         );
     }
@@ -351,7 +317,6 @@ mod tests {
         assert!(session.tracks().is_empty());
         assert!(session.timeline.markers().is_empty());
         assert!(session.timeline.takes().is_empty());
-        assert!(session.bounces_filename_prefix.is_none());
     }
 
     #[test]
@@ -431,39 +396,6 @@ mod tests {
             .map(|m| m.sample)
             .collect();
         assert_eq!(markers, vec![48_000]);
-    }
-
-    #[test]
-    fn track_filename_uses_label_when_present() {
-        assert_eq!(
-            track_filename(&Channel::fixture(7, Some("Kick"), true)),
-            "ch07-Kick.wav"
-        );
-    }
-
-    #[test]
-    fn track_filename_omits_label_when_blank() {
-        assert_eq!(track_filename(&Channel::fixture(3, None, true)), "ch03.wav");
-        assert_eq!(
-            track_filename(&Channel::fixture(3, Some("   "), true)),
-            "ch03.wav"
-        );
-    }
-
-    #[test]
-    fn track_filename_sanitizes_unsafe_label_chars() {
-        assert_eq!(
-            track_filename(&Channel::fixture(0, Some("kick/snare"), true)),
-            "ch00-kick_snare.wav"
-        );
-    }
-
-    #[test]
-    fn track_subpath_nests_under_tracks_dir() {
-        assert_eq!(
-            Session::track_subpath(&Channel::fixture(0, Some("Kick"), true)),
-            std::path::PathBuf::from("tracks/ch00-Kick.wav")
-        );
     }
 
     fn read_session_toml(session: &Session) -> String {
@@ -573,8 +505,8 @@ mod tests {
         let mut session = populated_session_in(dir);
         session.drop_marker(48_000);
         let take_id = session.create_take(0, "Verse".into()).expect("take").id;
-        std::fs::create_dir_all(&session.bounces_dir).unwrap();
-        let part = crate::bounce::part_path(&session.bounces_dir, take_id);
+        std::fs::create_dir_all(session.files().bounces()).unwrap();
+        let part = crate::bounce::part_path(session.files().bounces(), take_id);
         std::fs::write(&part, b"mp3").unwrap();
         (session, take_id, part)
     }
@@ -603,7 +535,7 @@ mod tests {
         session.apply_bounce_event(take_id, done(&part));
 
         let path = bounce_path_of(&session, take_id);
-        assert_eq!(path, session.bounces_dir.join("Verse.mp3"));
+        assert_eq!(path, session.files().bounces().join("Verse.mp3"));
         assert!(path.exists());
         assert!(!part.exists());
         let take = session.timeline().take(take_id).unwrap();
@@ -614,14 +546,14 @@ mod tests {
     fn done_never_overwrites_another_bounce() {
         let dir = tempdir().unwrap();
         let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
-        let existing = session.bounces_dir.join("Verse.mp3");
+        let existing = session.files().bounces().join("Verse.mp3");
         std::fs::write(&existing, b"other").unwrap();
 
         session.apply_bounce_event(take_id, done(&part));
 
         assert_eq!(
             bounce_path_of(&session, take_id),
-            session.bounces_dir.join("Verse-2.mp3")
+            session.files().bounces().join("Verse-2.mp3")
         );
         assert_eq!(std::fs::read(&existing).unwrap(), b"other");
     }
@@ -652,7 +584,7 @@ mod tests {
         assert!(session.rename_take(take_id, "Chorus".into()));
 
         let new_path = bounce_path_of(&session, take_id);
-        assert_eq!(new_path, session.bounces_dir.join("Chorus.mp3"));
+        assert_eq!(new_path, session.files().bounces().join("Chorus.mp3"));
         assert!(new_path.exists());
         assert!(!old_path.exists());
     }
@@ -667,9 +599,9 @@ mod tests {
         session.apply_bounce_event(take_id, done(&part));
 
         let path = bounce_path_of(&session, take_id);
-        assert_eq!(path, session.bounces_dir.join("Chorus.mp3"));
+        assert_eq!(path, session.files().bounces().join("Chorus.mp3"));
         assert!(path.exists());
-        assert!(!session.bounces_dir.join("Verse.mp3").exists());
+        assert!(!session.files().bounces().join("Verse.mp3").exists());
     }
 
     #[test]
@@ -701,7 +633,7 @@ mod tests {
         session.apply_bounce_event(take_id, done(&part));
 
         assert!(!part.exists(), "stale bounce should be deleted on Done");
-        assert!(!session.bounces_dir.join("Verse.mp3").exists());
+        assert!(!session.files().bounces().join("Verse.mp3").exists());
         let takes = session.timeline().takes();
         assert_eq!(takes.len(), 1);
         assert_ne!(takes[0].id, take_id);
@@ -727,7 +659,7 @@ mod tests {
 
         assert_eq!(loaded.name, saved.name);
         assert_eq!(loaded.dir(), saved.dir());
-        assert_eq!(loaded.bounces_dir, saved.bounces_dir);
+        assert_eq!(loaded.files(), saved.files());
         assert_eq!(loaded.end_sample(), Some(96_000));
         assert_eq!(
             loaded.recording_track_paths(),
@@ -843,7 +775,7 @@ mod tests {
     fn load_rejects_a_corrupt_session_file() {
         let dir = tempdir().unwrap();
         let settings = settings_in(dir.path());
-        std::fs::write(dir.path().join(SESSION_FILE), "not = [valid").unwrap();
+        std::fs::write(session_file_in(dir.path()), "not = [valid").unwrap();
         let err = Session::load(dir.path(), &settings).err().expect("error");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
@@ -867,7 +799,7 @@ mod tests {
             "2026-11-26-200200",
         ] {
             session.name = name.into();
-            session.dir = settings.sessions_dir.join(name);
+            session.files = SessionFiles::new(settings.sessions_dir.join(name), name, &settings);
             session.persist();
         }
         std::fs::remove_dir_all(original_dir).unwrap();
