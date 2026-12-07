@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,10 @@ pub struct Session {
     timeline: Timeline,
     #[serde(rename = "track", default)]
     tracks: Vec<Track>,
+    /// Takes merged away this run whose bounces may still be in flight;
+    /// their late Done events mean stale audio to delete.
+    #[serde(skip)]
+    merged_away_takes: HashSet<Uuid>,
 }
 
 impl Session {
@@ -47,6 +52,7 @@ impl Session {
             tracks: Vec::new(),
             end_sample: None,
             timeline: Timeline::new(sample_rate),
+            merged_away_takes: HashSet::new(),
         }
     }
 
@@ -60,6 +66,23 @@ impl Session {
         session.dir = dir.to_path_buf();
         session.bounces_dir = settings.bounces_dir.join(&session.name);
         Ok(session)
+    }
+
+    /// Whether any take is still waiting on, or in the middle of, a bounce.
+    pub fn has_bounces_in_flight(&self) -> bool {
+        self.timeline.takes().iter().any(Take::has_bounce_in_flight)
+    }
+
+    /// Takes a session just loaded from disk saved mid-bounce: whatever
+    /// was bouncing them ended with the last run. Only meaningful straight
+    /// after `load`; on a live session these are still bouncing.
+    pub fn takes_to_rebounce(&self) -> Vec<Take> {
+        self.timeline
+            .takes()
+            .iter()
+            .filter(|t| t.has_bounce_in_flight())
+            .cloned()
+            .collect()
     }
 
     pub fn fork_for_new_recording(&self, settings: &Settings) -> Self {
@@ -140,8 +163,15 @@ impl Session {
     /// their Done event finds the take gone.
     pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
         let merge = self.timeline.merge_segments(source, target)?;
-        for path in merge.removed.iter().filter_map(|t| t.bounce_path.as_ref()) {
-            let _ = std::fs::remove_file(path);
+        for take in &merge.removed {
+            match &take.bounce_path {
+                Some(path) => {
+                    let _ = std::fs::remove_file(path);
+                }
+                None => {
+                    self.merged_away_takes.insert(take.id);
+                }
+            }
         }
         self.persist();
         Some(merge)
@@ -174,9 +204,13 @@ impl Session {
                     .set_bounce_status(take_id, BounceStatus::Bouncing);
             }
             BounceEvent::Done { path, name } => {
-                if self.timeline.take(take_id).is_none() {
+                if self.merged_away_takes.remove(&take_id) {
                     // Merged away mid-bounce, so this audio is stale.
                     let _ = std::fs::remove_file(&path);
+                    return;
+                }
+                if self.timeline.take(take_id).is_none() {
+                    // Belongs to another session; leave its file alone.
                     return;
                 }
                 self.timeline.set_bounce_path(take_id, path);
@@ -212,6 +246,34 @@ impl Session {
         self.timeline.mark(0);
         self.persist();
         Some(tracks)
+    }
+
+    /// Finishes a recording that a crash cut off before Stop. The disk
+    /// writer flushed every track once a second, so the shortest track
+    /// says how far the recording got. Unnamed markers past that are
+    /// dropped; one bounding a take is kept, and the recording ends there.
+    pub fn finish_interrupted_recording(&mut self) {
+        if !self.has_recording() || self.end_sample.is_some() {
+            return;
+        }
+        let Some(recorded) = self
+            .recording_track_paths()
+            .iter()
+            .filter_map(|path| hound::WavReader::open(path).ok())
+            .map(|reader| u64::from(reader.duration()))
+            .min()
+        else {
+            return;
+        };
+        while self
+            .timeline
+            .markers()
+            .last()
+            .is_some_and(|m| m.sample > recorded)
+            && self.timeline.delete_last_marker()
+        {}
+        let last_marker = self.timeline.markers().last().map_or(0, |m| m.sample);
+        self.stop_recording(recorded.max(last_marker));
     }
 
     pub fn stop_recording(&mut self, end_sample: u64) {
@@ -735,6 +797,102 @@ mod tests {
         assert_eq!(loaded.timeline().takes()[0].name, "Verse");
     }
 
+    fn write_track(path: &Path, frames: usize) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for _ in 0..frames {
+            writer.write_sample(0.0f32).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    fn marker_samples(session: &Session) -> Vec<u64> {
+        session
+            .timeline()
+            .markers()
+            .iter()
+            .map(|m| m.sample)
+            .collect()
+    }
+
+    #[test]
+    fn interrupted_recording_is_finished_at_the_shortest_track() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = Session::new(SampleRate(48_000), &settings);
+        let armed = [
+            Channel::fixture(0, Some("Kick"), true),
+            Channel::fixture(1, Some("Snare"), true),
+        ];
+        session.start_recording(&armed).unwrap();
+        session.drop_marker(48_000);
+        let paths = session.recording_track_paths();
+        write_track(&paths[0], 96_000);
+        write_track(&paths[1], 90_000);
+
+        session.finish_interrupted_recording();
+
+        assert_eq!(session.end_sample(), Some(90_000));
+        assert_eq!(marker_samples(&session), vec![0, 48_000, 90_000]);
+        assert_eq!(session.timeline().last_segment(), Some(1));
+    }
+
+    #[test]
+    fn interrupted_recording_drops_unnamed_markers_past_its_audio() {
+        let dir = tempdir().unwrap();
+        let mut session = populated_session_in(dir.path());
+        session.drop_marker(24_000);
+        session.drop_marker(48_000);
+        write_track(&session.recording_track_paths()[0], 40_000);
+
+        session.finish_interrupted_recording();
+
+        assert_eq!(session.end_sample(), Some(40_000));
+        assert_eq!(marker_samples(&session), vec![0, 24_000, 40_000]);
+    }
+
+    #[test]
+    fn interrupted_recording_keeps_a_take_past_its_audio() {
+        let dir = tempdir().unwrap();
+        let mut session = populated_session_in(dir.path());
+        session.drop_marker(24_000);
+        session.drop_marker(48_000);
+        session.create_take(1, "Outro".into()).unwrap();
+        write_track(&session.recording_track_paths()[0], 40_000);
+
+        session.finish_interrupted_recording();
+
+        assert_eq!(session.end_sample(), Some(48_000));
+        assert_eq!(marker_samples(&session), vec![0, 24_000, 48_000]);
+    }
+
+    #[test]
+    fn interrupted_recording_without_readable_tracks_is_left_alone() {
+        let dir = tempdir().unwrap();
+        let mut session = populated_session_in(dir.path());
+
+        session.finish_interrupted_recording();
+
+        assert_eq!(session.end_sample(), None);
+    }
+
+    #[test]
+    fn finished_recording_is_left_alone() {
+        let dir = tempdir().unwrap();
+        let mut session = saved_session_in(dir.path());
+        write_track(&session.recording_track_paths()[0], 200_000);
+
+        session.finish_interrupted_recording();
+
+        assert_eq!(session.end_sample(), Some(96_000));
+    }
+
     #[test]
     fn load_fails_without_a_session_file() {
         let dir = tempdir().unwrap();
@@ -789,5 +947,64 @@ mod tests {
                 "2026-11-19-195800"
             ]
         );
+    }
+
+    #[test]
+    fn done_for_another_sessions_take_leaves_its_file() {
+        let dir = tempdir().unwrap();
+        let (mut session, _, path) = session_with_bounced_take(dir.path());
+        let stranger = Uuid::new_v4();
+
+        session.apply_bounce_event(
+            stranger,
+            BounceEvent::Done {
+                path: path.clone(),
+                name: "Verse".into(),
+            },
+        );
+
+        assert!(path.exists(), "only merged-away takes' files are deleted");
+    }
+
+    #[test]
+    fn bounces_in_flight_until_done() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        assert!(session.has_bounces_in_flight());
+        assert_eq!(session.takes_to_rebounce().len(), 1);
+
+        session.apply_bounce_event(take_id, BounceEvent::Started);
+        assert!(session.has_bounces_in_flight());
+
+        session.apply_bounce_event(
+            take_id,
+            BounceEvent::Done {
+                path,
+                name: "Verse".into(),
+            },
+        );
+        assert!(!session.has_bounces_in_flight());
+        assert!(session.takes_to_rebounce().is_empty());
+    }
+
+    #[test]
+    fn failed_bounce_is_not_in_flight() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, _) = session_with_bounced_take(dir.path());
+        session.apply_bounce_event(take_id, BounceEvent::Failed);
+        assert!(!session.has_bounces_in_flight());
+    }
+
+    #[test]
+    fn loaded_session_reports_bounces_left_unfinished() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let saved = saved_session_in(dir.path());
+
+        let loaded = Session::load(saved.dir(), &settings).expect("load");
+
+        let interrupted = loaded.takes_to_rebounce();
+        assert_eq!(interrupted.len(), 1);
+        assert_eq!(interrupted[0].name, "Verse");
     }
 }

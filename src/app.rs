@@ -1,4 +1,5 @@
 use std::io;
+use std::path::Path;
 
 use uuid::Uuid;
 
@@ -24,6 +25,8 @@ pub struct App {
 pub enum AppError {
     NothingArmed,
     NotIdle,
+    BouncesInFlight,
+    SessionUnreadable(io::Error),
 }
 
 impl From<RecordingError> for AppError {
@@ -96,6 +99,28 @@ impl App {
         }
         self.transport
             .start_recording(&mut self.session, &self.mixer)?;
+        Ok(())
+    }
+
+    /// Replaces the current session with the one saved in `dir`. Refused
+    /// while recording, and while the current session still has bounces
+    /// running, since their results would land in the wrong session.
+    /// Bounces the opened session never finished are restarted.
+    pub fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
+        if self.transport.is_recording() {
+            return Err(AppError::NotIdle);
+        }
+        if self.session.has_bounces_in_flight() {
+            return Err(AppError::BouncesInFlight);
+        }
+        let mut session =
+            Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
+        session.finish_interrupted_recording();
+        self.transport.stop_playback();
+        self.session = session;
+        for take in self.session.takes_to_rebounce() {
+            self.dispatch_bounce(take);
+        }
         Ok(())
     }
 

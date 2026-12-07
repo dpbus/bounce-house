@@ -32,6 +32,13 @@ pub struct Take {
 }
 
 impl Take {
+    pub fn has_bounce_in_flight(&self) -> bool {
+        matches!(
+            self.bounce_status,
+            BounceStatus::Pending | BounceStatus::Bouncing
+        )
+    }
+
     /// A new take (fresh id) waiting to be bounced.
     fn pending(name: String, start_sample: u64, end_sample: u64, color_index: u8) -> Self {
         Self {

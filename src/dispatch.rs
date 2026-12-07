@@ -1,4 +1,5 @@
 use std::io;
+use std::path::PathBuf;
 
 use uuid::Uuid;
 
@@ -15,6 +16,7 @@ pub enum Action {
         segment: usize,
     },
     StopPlayback,
+    OpenSession(PathBuf),
     DropMarker,
     DeleteLastMarker,
     CreateTake {
@@ -62,6 +64,7 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), DispatchError> {
         Action::TogglePlayback => toggle_playback(app),
         Action::PlaySegment { segment } => app.play_segment(segment),
         Action::StopPlayback => app.transport.stop_playback(),
+        Action::OpenSession(dir) => app.open_session(&dir)?,
         Action::DropMarker => app.drop_marker(),
         Action::DeleteLastMarker => app.delete_last_marker(),
         Action::CreateTake { segment, name } => app.create_take(segment, &name),
