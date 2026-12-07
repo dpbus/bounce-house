@@ -47,7 +47,7 @@ impl KeyAction {
             KeyAction::TogglePlayback => Kind::Play,
             KeyAction::NewSession => Kind::NewSession,
             KeyAction::OpenSessionPicker => Kind::OpenSession,
-            KeyAction::OpenChannelPicker | KeyAction::OpenLoadTemplate => Kind::EditSetup,
+            KeyAction::OpenChannelPicker | KeyAction::OpenLoadTemplate => Kind::EditScene,
             KeyAction::OpenSaveTemplate => Kind::SaveTemplate,
             KeyAction::OpenSettings => Kind::Settings,
             KeyAction::None

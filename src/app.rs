@@ -172,7 +172,7 @@ impl App {
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {
         self.check(Kind::Record)?;
-        let armed: Vec<Channel> = self.mixer.armed_channels().cloned().collect();
+        let armed: Vec<Channel> = self.mixer.scene.armed().cloned().collect();
         let tracks = self
             .session
             .start_recording(&armed)
@@ -340,18 +340,18 @@ impl App {
     }
 
     pub fn load_template(&mut self, template: &Template) {
-        self.mixer.apply_template(template);
+        self.mixer.scene.apply(&template.scene);
     }
 
     pub fn toggle_armed(&mut self, channel_index: u16) {
         if self.transport.is_recording() {
             return;
         }
-        self.mixer.toggle_armed(channel_index);
+        self.mixer.scene.toggle_armed(channel_index);
     }
 
     pub fn set_label(&mut self, channel_index: u16, label: Option<String>) {
-        self.mixer.set_label(channel_index, label);
+        self.mixer.scene.set_label(channel_index, label);
     }
 
     pub fn pause(&mut self) -> Result<(), AppError> {

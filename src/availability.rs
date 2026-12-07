@@ -18,7 +18,7 @@ pub enum Kind {
     Play,
     NewSession,
     OpenSession,
-    EditSetup,
+    EditScene,
     SaveTemplate,
     Settings,
 }
@@ -91,7 +91,7 @@ impl App {
         Facts {
             mode: self.transport.mode(),
             recorded: self.session.has_recording(),
-            armed: self.mixer.armed_channels().next().is_some(),
+            armed: self.mixer.scene.armed().next().is_some(),
             segments: self.session.timeline().last_segment().is_some(),
             unbound_marker: self.has_unbound_marker(),
             output: self.mixer.output_device.is_some(),
@@ -123,8 +123,8 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::Play if !facts.output => Some(NoOutputDevice),
         Kind::NewSession | Kind::OpenSession if rolling => Some(NotWhileRecording),
         Kind::NewSession if !facts.recorded => Some(NothingRecorded),
-        Kind::EditSetup if rolling => Some(NotWhileRecording),
-        Kind::EditSetup if facts.recorded => Some(AlreadyRecorded),
+        Kind::EditScene if rolling => Some(NotWhileRecording),
+        Kind::EditScene if facts.recorded => Some(AlreadyRecorded),
         Kind::SaveTemplate | Kind::Settings if rolling => Some(NotWhileRecording),
         Kind::SaveTemplate | Kind::Settings if playing => Some(NotWhilePlaying),
         _ => None,
@@ -232,14 +232,14 @@ mod tests {
     }
 
     #[test]
-    fn setup_is_fixed_once_recorded() {
-        assert_eq!(check(Kind::EditSetup, ready_to_record()), Ok(()));
+    fn scene_is_fixed_once_recorded() {
+        assert_eq!(check(Kind::EditScene, ready_to_record()), Ok(()));
         assert_eq!(
-            check(Kind::EditSetup, reviewing()),
+            check(Kind::EditScene, reviewing()),
             Err(Unavailable::AlreadyRecorded)
         );
         assert_eq!(
-            check(Kind::EditSetup, recording()),
+            check(Kind::EditScene, recording()),
             Err(Unavailable::NotWhileRecording)
         );
     }

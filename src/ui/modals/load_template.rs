@@ -126,8 +126,8 @@ fn draw_preview(frame: &mut Frame, area: Rect, template: &Template) {
         ])
         .split(area);
 
-    let armed = template.channels.iter().filter(|c| c.armed).count();
-    let total = template.channels.len();
+    let armed = template.scene.channels().iter().filter(|c| c.armed).count();
+    let total = template.scene.channels().len();
     let header = vec![
         labeled("Name:      ", template.name.clone()),
         labeled("Device:    ", template.device_name.clone()),
@@ -135,8 +135,12 @@ fn draw_preview(frame: &mut Frame, area: Rect, template: &Template) {
     ];
     frame.render_widget(Paragraph::new(header), chunks[0]);
 
-    let mut channels: Vec<Line<'static>> =
-        template.channels.iter().map(channel_preview_row).collect();
+    let mut channels: Vec<Line<'static>> = template
+        .scene
+        .channels()
+        .iter()
+        .map(channel_preview_row)
+        .collect();
     let max_visible = (GRID_COLS * GRID_ROWS) as usize;
     if channels.len() > max_visible {
         channels.truncate(max_visible);

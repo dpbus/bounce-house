@@ -22,7 +22,7 @@ fn strips(app: &App) -> Vec<Strip<'_>> {
     if app.is_reviewing() {
         app.session.tracks().iter().map(Strip::Recorded).collect()
     } else {
-        app.mixer.armed_channels().map(Strip::Live).collect()
+        app.mixer.scene.armed().map(Strip::Live).collect()
     }
 }
 
@@ -31,7 +31,7 @@ pub fn strip_count(app: &App) -> usize {
     if app.is_reviewing() {
         app.session.tracks().len()
     } else {
-        app.mixer.armed_channels().count()
+        app.mixer.scene.armed().count()
     }
 }
 

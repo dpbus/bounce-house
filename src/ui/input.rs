@@ -154,9 +154,9 @@ mod tests {
     }
 
     #[test]
-    fn r_and_channel_picker_are_checked_as_record_and_setup() {
+    fn r_and_channel_picker_are_checked_as_record_and_scene_edits() {
         assert_eq!(KeyAction::StartRecording.kind(), Some(Kind::Record));
-        assert_eq!(KeyAction::OpenChannelPicker.kind(), Some(Kind::EditSetup));
+        assert_eq!(KeyAction::OpenChannelPicker.kind(), Some(Kind::EditScene));
         assert_eq!(KeyAction::OpenHelp.kind(), None);
     }
 

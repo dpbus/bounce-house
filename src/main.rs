@@ -11,6 +11,7 @@ mod mixer;
 mod paths;
 mod peak_map;
 mod playback;
+mod scene;
 mod session;
 mod settings;
 mod template;

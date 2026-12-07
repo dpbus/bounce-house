@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::channel::Channel;
+use crate::scene::Scene;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Template {
     pub name: String,
     pub device_name: String,
-    #[serde(default)]
-    pub channels: Vec<Channel>,
+    #[serde(default, rename = "channels")]
+    pub scene: Scene,
 }
 
 impl Template {
@@ -65,6 +65,7 @@ pub fn is_valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::channel::Channel;
     use tempfile::tempdir;
 
     fn make(name: &str) -> Template {
@@ -74,7 +75,7 @@ mod tests {
         Template {
             name: name.into(),
             device_name: "Mock Device".into(),
-            channels: vec![ch0, Channel::new(1)],
+            scene: Scene::fixture(vec![ch0, Channel::new(1)]),
         }
     }
 
@@ -88,9 +89,15 @@ mod tests {
         let loaded = Template::load(&path).expect("load");
         assert_eq!(loaded.name, "drums");
         assert_eq!(loaded.device_name, "Mock Device");
-        assert_eq!(loaded.channels.len(), 2);
-        assert_eq!(loaded.channels[0].label.as_deref(), Some("Vocals"));
-        assert!(loaded.channels[0].armed);
+        assert_eq!(loaded.scene, original.scene);
+    }
+
+    #[test]
+    fn saved_file_keeps_its_channels_table() {
+        let text = toml::to_string_pretty(&make("drums")).unwrap();
+        assert!(text.contains("[[channels]]"), "got: {text}");
+        let parsed: Template = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.scene, make("drums").scene);
     }
 
     #[test]
