@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Sender};
 use cpal::traits::{DeviceTrait, StreamTrait};
 
 use crate::audio::DeviceInfo;
+use crate::audio::fault::{Faults, fault_channel};
 use crate::audio::input_callback::{Command, InputCallback, LEVEL_BUFFER_CAPACITY};
 use crate::audio::levels::{LevelObservation, MAX_CHANNELS};
 use crate::units::SampleRate;
@@ -18,6 +19,7 @@ pub struct InputDevice {
     sample_rate: SampleRate,
     sample_position: Arc<AtomicU64>,
     cmd_tx: Sender<Command>,
+    faults: Faults,
 }
 
 impl InputDevice {
@@ -49,6 +51,7 @@ impl InputDevice {
             levels_producer,
         };
 
+        let (on_error, faults) = fault_channel(&name);
         let stream = cpal_device
             .build_input_stream(
                 &input_config,
@@ -59,7 +62,7 @@ impl InputDevice {
                     callback.publish_observation(callback_start_sample);
                     callback.push_raw_if_attached(data);
                 },
-                |err| eprintln!("Stream error: {}", err),
+                on_error,
                 None,
             )
             .expect("Failed to build input stream");
@@ -73,8 +76,13 @@ impl InputDevice {
             sample_rate,
             sample_position,
             cmd_tx,
+            faults,
         };
         (device, levels_consumer)
+    }
+
+    pub fn faults(&self) -> &Faults {
+        &self.faults
     }
 
     pub fn name(&self) -> &str {

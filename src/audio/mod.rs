@@ -2,6 +2,7 @@ mod device_info;
 mod disk_writer;
 #[cfg(debug_assertions)]
 mod fake;
+mod fault;
 mod input_callback;
 mod input_device;
 mod levels;
@@ -10,6 +11,7 @@ mod track_reader;
 
 pub use device_info::DeviceInfo;
 pub use disk_writer::{ChannelOutput, DiskWriter, Durable};
+pub use fault::DeviceFault;
 pub use input_device::{ConsumerControl, InputDevice};
 pub use levels::LevelObservation;
 pub use output_device::{OutputDevice, ProducerControl};

@@ -1,4 +1,4 @@
-use crate::audio::{DeviceInfo, InputDevice, LevelObservation, OutputDevice};
+use crate::audio::{DeviceFault, DeviceInfo, InputDevice, LevelObservation, OutputDevice};
 use crate::channel::Channel;
 use crate::level_history::LevelHistory;
 use crate::meters::Meters;
@@ -30,6 +30,11 @@ impl Mixer {
             meters: Meters::new(n),
             level_history: LevelHistory::new(),
         }
+    }
+
+    pub fn drain_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
+        let output = self.output_device.iter().flat_map(|d| d.faults().drain());
+        self.input_device.faults().drain().chain(output)
     }
 
     pub fn armed_channels(&self) -> impl Iterator<Item = &Channel> + '_ {

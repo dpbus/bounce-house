@@ -4,6 +4,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Padding};
 
 use crate::app::App;
+use crate::audio::DeviceFault;
 use crate::dispatch::{Action, fire};
 use crate::transport::TransportMode;
 use crate::ui::ChannelStrips;
@@ -19,6 +20,7 @@ const WAVEFORM_HEIGHT: u16 = 22;
 const GAP: u16 = 1;
 const TIMELINE_WIDTH: u16 = 32;
 const TEMPLATE_FEEDBACK_SECS: i64 = 3;
+const DEVICE_FAULT_SECS: i64 = 10;
 
 /// The view layer's persistent state. App owns domain state; View owns
 /// what the user sees and the modal lifecycle. Together they're passed
@@ -29,6 +31,7 @@ pub struct View {
     confirm_quit: bool,
     last_template_save: Option<Flash<String>>,
     last_template_load: Option<Flash<String>>,
+    last_device_fault: Option<Flash<DeviceFault>>,
     pub channel_strips: ChannelStrips,
     pub total_ticks: u64,
 }
@@ -63,6 +66,7 @@ impl View {
             confirm_quit: false,
             last_template_save: None,
             last_template_load: None,
+            last_device_fault: None,
             channel_strips: ChannelStrips::new(),
             total_ticks: 0,
         }
@@ -98,6 +102,16 @@ impl View {
 
     pub fn flash_template_load(&mut self, name: String) {
         self.last_template_load = Some(Flash::now(name));
+    }
+
+    pub fn flash_device_fault(&mut self, fault: DeviceFault) {
+        self.last_device_fault = Some(Flash::now(fault));
+    }
+
+    pub fn recent_device_fault(&self) -> Option<&DeviceFault> {
+        self.last_device_fault
+            .as_ref()
+            .and_then(|f| f.fresh_within(DEVICE_FAULT_SECS))
     }
 
     pub fn recent_template_save(&self) -> Option<&str> {

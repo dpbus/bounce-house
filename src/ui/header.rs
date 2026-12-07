@@ -7,6 +7,7 @@ use crate::ui::widgets::{session_date_label, truncate_with_ellipsis};
 
 /// Width reserved for the right column where flash messages render.
 const RIGHT_COL_WIDTH: u16 = 36;
+const FAULT_MAX: usize = RIGHT_COL_WIDTH as usize - 4;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
     let chunks = Layout::default()
@@ -61,6 +62,15 @@ fn session_duration_spans(app: &App) -> Vec<Span<'static>> {
 }
 
 fn flash_line(view: &View) -> Option<Line<'static>> {
+    if let Some(fault) = view.recent_device_fault() {
+        return Some(Line::styled(
+            format!(
+                " ! {} ",
+                truncate_with_ellipsis(&fault.to_string(), FAULT_MAX)
+            ),
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+    }
     if let Some(name) = view.recent_template_save() {
         return Some(flash_text("saved", name));
     }

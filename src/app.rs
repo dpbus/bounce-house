@@ -5,7 +5,7 @@ use chrono::{DateTime, Local};
 
 use uuid::Uuid;
 
-use crate::audio::DeviceInfo;
+use crate::audio::{DeviceFault, DeviceInfo};
 use crate::bounce::{BounceEvent, BounceJob, BouncePool};
 use crate::mixer::Mixer;
 use crate::peak_map::ReviewPeaks;
@@ -91,6 +91,11 @@ impl App {
             .rel_sample_position()
             .or(self.session.end_sample())?;
         Some(samples / sr)
+    }
+
+    /// Trouble the input or output device has reported since last asked.
+    pub fn drain_device_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
+        self.mixer.drain_faults()
     }
 
     pub fn tick(&mut self) {

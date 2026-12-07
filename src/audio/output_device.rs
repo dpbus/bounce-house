@@ -2,6 +2,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
+use crate::audio::fault::{Faults, fault_channel};
 use crate::units::SampleRate;
 
 const PLAYBACK_BUFFER_SECONDS: usize = 10;
@@ -12,6 +13,7 @@ pub struct OutputDevice {
     channel_count: u16,
     sample_rate: SampleRate,
     cmd_tx: Sender<Command>,
+    faults: Faults,
 }
 
 enum Command {
@@ -51,6 +53,7 @@ impl OutputDevice {
         let (cmd_tx, cmd_rx) = mpsc::channel::<Command>();
         let mut callback = OutputCallback { consumer: None };
 
+        let (on_error, faults) = fault_channel(&name);
         let stream = cpal_device
             .build_output_stream(
                 &output_config,
@@ -58,7 +61,7 @@ impl OutputDevice {
                     callback.drain_commands(&cmd_rx);
                     callback.fill(data);
                 },
-                |err| eprintln!("Output stream error: {}", err),
+                on_error,
                 None,
             )
             .expect("Failed to build output stream");
@@ -70,7 +73,12 @@ impl OutputDevice {
             channel_count,
             sample_rate,
             cmd_tx,
+            faults,
         })
+    }
+
+    pub fn faults(&self) -> &Faults {
+        &self.faults
     }
 
     pub fn name(&self) -> &str {

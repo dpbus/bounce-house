@@ -75,6 +75,9 @@ fn main_loop(
     loop {
         view.tick();
         app.tick();
+        if let Some(fault) = app.drain_device_faults().last() {
+            view.flash_device_fault(fault);
+        }
 
         terminal.draw(|frame| view.draw(frame, app))?;
 
