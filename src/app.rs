@@ -122,6 +122,14 @@ impl App {
         }
     }
 
+    /// Bounces still running for this session and any it left behind.
+    pub fn bounces_in_flight(&self) -> usize {
+        std::iter::once(&self.session)
+            .chain(&self.sessions_awaiting_bounces)
+            .map(Session::bounces_in_flight)
+            .sum()
+    }
+
     fn apply_bounce_events(&mut self) {
         for update in self.bounce_pool.drain_updates() {
             let owner = std::iter::once(&mut self.session)

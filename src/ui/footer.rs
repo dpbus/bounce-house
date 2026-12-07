@@ -22,7 +22,7 @@ fn left(app: &App, view: &View) -> Line<'static> {
         return confirm_overlay_line("Stop recording?");
     }
     if view.confirm_quit_active() {
-        return confirm_overlay_line("Quit?");
+        return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()));
     }
     let mut spans = Vec::new();
     let segments = has_segments(app);
@@ -99,6 +99,14 @@ fn right(app: &App, view: &View) -> Line<'static> {
     Line::from(spans)
 }
 
+fn quit_prompt(bounces_in_flight: usize) -> String {
+    match bounces_in_flight {
+        0 => "Quit?".to_string(),
+        1 => "1 bounce still running. Quit anyway?".to_string(),
+        n => format!("{n} bounces still running. Quit anyway?"),
+    }
+}
+
 fn confirm_overlay_line(prompt: &str) -> Line<'static> {
     let mut spans = vec![Span::styled(
         format!("{}  ", prompt),
@@ -109,4 +117,16 @@ fn confirm_overlay_line(prompt: &str) -> Line<'static> {
     spans.extend(key_hint("Enter", "yes  ", Color::Cyan));
     spans.extend(key_hint("any other key", "no", Color::DarkGray));
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quit_prompt_warns_about_running_bounces() {
+        assert_eq!(quit_prompt(0), "Quit?");
+        assert_eq!(quit_prompt(1), "1 bounce still running. Quit anyway?");
+        assert_eq!(quit_prompt(3), "3 bounces still running. Quit anyway?");
+    }
 }

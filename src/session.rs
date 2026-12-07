@@ -76,6 +76,16 @@ impl Session {
             || self.timeline.takes().iter().any(Take::has_bounce_in_flight)
     }
 
+    /// Takes whose MP3 isn't written yet. Merged-away takes don't count:
+    /// their bounce is thrown away.
+    pub fn bounces_in_flight(&self) -> usize {
+        self.timeline
+            .takes()
+            .iter()
+            .filter(|t| t.has_bounce_in_flight())
+            .count()
+    }
+
     /// Takes a session just loaded from disk saved mid-bounce: whatever
     /// was bouncing them ended with the last run. Only meaningful straight
     /// after `load`; on a live session these are still bouncing.
@@ -948,13 +958,16 @@ mod tests {
         let dir = tempdir().unwrap();
         let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
         assert!(session.has_bounces_in_flight());
+        assert_eq!(session.bounces_in_flight(), 1);
         assert_eq!(session.takes_to_rebounce().len(), 1);
 
         session.apply_bounce_event(take_id, BounceEvent::Started);
         assert!(session.has_bounces_in_flight());
+        assert_eq!(session.bounces_in_flight(), 1);
 
         session.apply_bounce_event(take_id, done(&part));
         assert!(!session.has_bounces_in_flight());
+        assert_eq!(session.bounces_in_flight(), 0);
         assert!(session.takes_to_rebounce().is_empty());
     }
 
