@@ -13,6 +13,7 @@ impl Playback {
             producer,
             output_device.channel_count(),
             session.recording_track_paths(),
+            0..session.end_sample().unwrap_or(u64::MAX),
         );
         Playback {
             _reader: reader,

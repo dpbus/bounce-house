@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::BufReader;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,26 +11,45 @@ use hound::{WavIntoSamples, WavReader};
 
 pub struct TrackReader {
     stop_signal: Arc<AtomicBool>,
+    finished: Arc<AtomicBool>,
     reader_thread: Option<JoinHandle<()>>,
 }
 
 impl TrackReader {
+    /// Mixes the tracks down over `range` (recording-relative samples)
+    /// and feeds the result to `producer`.
     pub fn start(
         producer: rtrb::Producer<f32>,
         output_channel_count: u16,
         track_paths: Vec<PathBuf>,
+        range: Range<u64>,
     ) -> Self {
         let stop_signal = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
         let reader_thread = {
             let stop_signal = stop_signal.clone();
+            let finished = finished.clone();
             thread::spawn(move || {
-                read_from_disk(producer, output_channel_count, track_paths, stop_signal)
+                let reader = DiskReader {
+                    producer,
+                    out_channels: output_channel_count as usize,
+                    stop_signal,
+                };
+                reader.run(&track_paths, range);
+                finished.store(true, Ordering::Release);
             })
         };
         TrackReader {
             stop_signal,
+            finished,
             reader_thread: Some(reader_thread),
         }
+    }
+
+    /// True once the whole range has been read *and* the output has
+    /// played it, so callers can stop without cutting off the tail.
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::Acquire)
     }
 }
 
@@ -42,30 +62,48 @@ impl Drop for TrackReader {
     }
 }
 
-fn read_from_disk(
-    mut producer: rtrb::Producer<f32>,
-    output_channel_count: u16,
-    track_paths: Vec<PathBuf>,
+struct DiskReader {
+    producer: rtrb::Producer<f32>,
+    out_channels: usize,
     stop_signal: Arc<AtomicBool>,
-) {
-    let mut streams: Vec<TrackStream> = track_paths.iter().map(|p| TrackStream::open(p)).collect();
-    let out_channels = output_channel_count as usize;
+}
 
-    loop {
-        if stop_signal.load(Ordering::Relaxed) {
-            break;
-        }
+impl DiskReader {
+    fn run(mut self, track_paths: &[PathBuf], range: Range<u64>) {
+        let mut streams: Vec<TrackStream> = track_paths
+            .iter()
+            .map(|p| TrackStream::open(p, range.start))
+            .collect();
+        let mut samples_left = range.end.saturating_sub(range.start);
 
-        while producer.slots() >= out_channels {
-            let Some(sum) = mix_one_frame(&mut streams) else {
-                return;
-            };
-            for _ in 0..out_channels {
-                producer.push(sum).expect("Failed to push to producer");
+        while samples_left > 0 && !self.stopped() {
+            while samples_left > 0 && self.producer.slots() >= self.out_channels {
+                let Some(sum) = mix_one_frame(&mut streams) else {
+                    samples_left = 0;
+                    break;
+                };
+                for _ in 0..self.out_channels {
+                    self.producer.push(sum).expect("Failed to push to producer");
+                }
+                samples_left -= 1;
             }
+            thread::sleep(Duration::from_millis(10));
         }
 
-        thread::sleep(Duration::from_millis(10));
+        self.wait_for_output_to_drain();
+    }
+
+    /// The output still holds up to a buffer's worth of audio after the
+    /// last push; wait for it so "finished" means the listener heard it.
+    fn wait_for_output_to_drain(&self) {
+        let capacity = self.producer.buffer().capacity();
+        while self.producer.slots() < capacity && !self.stopped() {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop_signal.load(Ordering::Relaxed)
     }
 }
 
@@ -81,28 +119,27 @@ fn mix_one_frame(streams: &mut [TrackStream]) -> Option<f32> {
     any_active.then_some(sum)
 }
 
+/// One track's samples, or `None` once it has run out.
 struct TrackStream {
-    samples: WavIntoSamples<BufReader<File>, f32>,
-    finished: bool,
+    samples: Option<WavIntoSamples<BufReader<File>, f32>>,
 }
 
 impl TrackStream {
-    fn open(path: &Path) -> Self {
-        let reader = WavReader::open(path).expect("Failed to open WAV file");
-        TrackStream {
-            samples: reader.into_samples::<f32>(),
-            finished: false,
-        }
+    /// Opens `path` positioned at `start_sample`. A missing or unreadable
+    /// file plays as silence rather than stopping the other tracks.
+    fn open(path: &Path, start_sample: u64) -> Self {
+        let samples = WavReader::open(path).ok().and_then(|mut reader| {
+            reader.seek(u32::try_from(start_sample).ok()?).ok()?;
+            Some(reader.into_samples())
+        });
+        TrackStream { samples }
     }
 
     fn next_sample(&mut self) -> Option<f32> {
-        if self.finished {
-            return None;
-        }
-        match self.samples.next() {
+        match self.samples.as_mut()?.next() {
             Some(Ok(sample)) => Some(sample),
             Some(Err(_)) | None => {
-                self.finished = true;
+                self.samples = None;
                 None
             }
         }
@@ -114,6 +151,8 @@ mod tests {
     use super::*;
     use hound::{SampleFormat, WavSpec, WavWriter};
     use tempfile::tempdir;
+
+    const ALL: Range<u64> = 0..u64::MAX;
 
     fn write_mono_wav(path: &Path, samples: &[f32]) {
         let spec = WavSpec {
@@ -134,6 +173,15 @@ mod tests {
         thread::sleep(Duration::from_millis(30));
     }
 
+    /// Polls `cond` for up to a second, so timing-sensitive assertions
+    /// don't flake on a busy machine.
+    fn eventually(cond: impl Fn() -> bool) -> bool {
+        (0..100).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            cond()
+        })
+    }
+
     fn drain_consumer(consumer: &mut rtrb::Consumer<f32>) -> Vec<f32> {
         let mut out = Vec::new();
         while let Ok(s) = consumer.pop() {
@@ -149,7 +197,7 @@ mod tests {
         write_mono_wav(&path, &[0.1, 0.2, 0.3]);
 
         let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
-        let reader = TrackReader::start(producer, 2, vec![path]);
+        let reader = TrackReader::start(producer, 2, vec![path], ALL);
 
         drain_wait();
         drop(reader);
@@ -169,7 +217,7 @@ mod tests {
         write_mono_wav(&b, &[0.25, 0.25, 0.25]);
 
         let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
-        let reader = TrackReader::start(producer, 2, vec![a, b]);
+        let reader = TrackReader::start(producer, 2, vec![a, b], ALL);
 
         drain_wait();
         drop(reader);
@@ -189,7 +237,7 @@ mod tests {
         write_mono_wav(&long, &[0.1, 0.2, 0.3]);
 
         let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
-        let reader = TrackReader::start(producer, 2, vec![short, long]);
+        let reader = TrackReader::start(producer, 2, vec![short, long], ALL);
 
         drain_wait();
         drop(reader);
@@ -208,7 +256,7 @@ mod tests {
         write_mono_wav(&path, &[0.4, 0.5]);
 
         let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
-        let reader = TrackReader::start(producer, 1, vec![path]);
+        let reader = TrackReader::start(producer, 1, vec![path], ALL);
 
         drain_wait();
         drop(reader);
@@ -225,10 +273,80 @@ mod tests {
         write_mono_wav(&path, &samples);
 
         let (producer, _consumer) = rtrb::RingBuffer::<f32>::new(64);
-        let reader = TrackReader::start(producer, 2, vec![path]);
+        let reader = TrackReader::start(producer, 2, vec![path], ALL);
 
         // Don't drain; producer fills and reader sleeps. Drop should
         // wake it and join without hanging.
         drop(reader);
+    }
+
+    #[test]
+    fn range_starts_mid_file_and_stops_at_its_end() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_mono_wav(&path, &[0.1, 0.2, 0.3, 0.4, 0.5]);
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
+        let reader = TrackReader::start(producer, 2, vec![path], 1..3);
+
+        drain_wait();
+        drop(reader);
+
+        assert_eq!(drain_consumer(&mut consumer), vec![0.2, 0.2, 0.3, 0.3]);
+    }
+
+    #[test]
+    fn range_past_end_of_file_produces_nothing() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_mono_wav(&path, &[0.1, 0.2]);
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
+        let reader = TrackReader::start(producer, 2, vec![path], 10..20);
+
+        assert!(eventually(|| reader.is_finished()));
+        drop(reader);
+        assert!(drain_consumer(&mut consumer).is_empty());
+    }
+
+    #[test]
+    fn missing_track_is_silent_and_the_rest_still_play() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_mono_wav(&path, &[0.1, 0.2]);
+        let missing = dir.path().join("gone.wav");
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
+        let reader = TrackReader::start(producer, 1, vec![missing, path], ALL);
+
+        drain_wait();
+        assert_eq!(drain_consumer(&mut consumer), vec![0.1, 0.2]);
+        assert!(eventually(|| reader.is_finished()));
+    }
+
+    #[test]
+    fn finishes_when_every_track_is_missing() {
+        let dir = tempdir().unwrap();
+        let (producer, _consumer) = rtrb::RingBuffer::<f32>::new(1024);
+
+        let reader = TrackReader::start(producer, 2, vec![dir.path().join("gone.wav")], ALL);
+
+        assert!(eventually(|| reader.is_finished()));
+    }
+
+    #[test]
+    fn finished_waits_for_output_to_drain() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_mono_wav(&path, &[0.1, 0.2]);
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
+        let reader = TrackReader::start(producer, 2, vec![path], ALL);
+
+        drain_wait();
+        assert!(!reader.is_finished(), "samples still waiting to play");
+
+        drain_consumer(&mut consumer);
+        assert!(eventually(|| reader.is_finished()));
     }
 }
