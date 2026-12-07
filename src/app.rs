@@ -6,9 +6,11 @@ use chrono::{DateTime, Local};
 
 use uuid::Uuid;
 
-use crate::audio::{DeviceFault, DeviceInfo};
+use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo};
 use crate::availability::{Kind, Unavailable};
 use crate::bounce::{BounceEvent, BounceJob, BouncePool};
+use crate::capture::Capture;
+use crate::channel::Channel;
 use crate::mixer::Mixer;
 use crate::peak_map::ReviewPeaks;
 use crate::playback::Playback;
@@ -170,8 +172,20 @@ impl App {
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {
         self.check(Kind::Record)?;
-        self.transport
-            .start_recording(&mut self.session, &self.mixer)?;
+        let armed: Vec<Channel> = self.mixer.armed_channels().cloned().collect();
+        let tracks = self
+            .session
+            .start_recording(&armed)
+            .ok_or(Unavailable::NothingArmed)?;
+        let outputs = tracks
+            .iter()
+            .map(|track| ChannelOutput {
+                channel: track.index,
+                path: self.session.dir().join(&track.file),
+            })
+            .collect();
+        let capture = Capture::start(&self.mixer.input_device, outputs);
+        self.transport.start_recording(capture);
         Ok(())
     }
 
@@ -236,10 +250,11 @@ impl App {
     }
 
     pub fn stop_recording(&mut self) {
-        if !self.transport.is_recording() {
+        let Some(recorded) = self.transport.stop_recording() else {
             return;
-        }
-        let peaks = match self.transport.stop_recording(&mut self.session) {
+        };
+        self.session.stop_recording(recorded.end_sample);
+        let peaks = match recorded.peak_map {
             Some(peak_map) => {
                 // Unsaved just means the next open scans the tracks.
                 let _ = peak_map.save(&self.session.peak_map_path());

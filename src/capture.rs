@@ -3,10 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::audio::{ChannelOutput, ConsumerControl, DiskWriter, Durable, InputDevice};
-use crate::availability::Unavailable;
-use crate::channel::Channel;
 use crate::peak_map::PeakMap;
-use crate::session::Session;
 
 pub struct Capture {
     start_sample: u64,
@@ -17,24 +14,18 @@ pub struct Capture {
     pause_start_sample: Option<u64>,
 }
 
+/// What a stopped capture leaves behind.
+pub struct Recorded {
+    /// Where the recording ended, in recording samples.
+    pub end_sample: u64,
+    /// `None` if the disk writer died.
+    pub peak_map: Option<PeakMap>,
+}
+
 impl Capture {
-    pub fn start(
-        input_device: &InputDevice,
-        session: &mut Session,
-        armed_channels: &[Channel],
-    ) -> Result<Self, Unavailable> {
-        let recorded = session
-            .start_recording(armed_channels)
-            .ok_or(Unavailable::NothingArmed)?;
-
-        let outputs: Vec<ChannelOutput> = recorded
-            .iter()
-            .map(|track| ChannelOutput {
-                channel: track.index,
-                path: session.dir().join(&track.file),
-            })
-            .collect();
-
+    /// Starts writing each output's channel of `input_device` to its
+    /// file.
+    pub fn start(input_device: &InputDevice, outputs: Vec<ChannelOutput>) -> Self {
         for output in &outputs {
             if let Some(parent) = output.path.parent() {
                 fs::create_dir_all(parent).expect("Failed to create tracks dir");
@@ -51,23 +42,24 @@ impl Capture {
             outputs,
         );
 
-        Ok(Self {
+        Self {
             start_sample,
             audio_input_position,
             consumer_control,
             writer,
             total_paused_samples: 0,
             pause_start_sample: None,
-        })
+        }
     }
 
-    /// Ends the recording and returns its peak map, once every sample
-    /// is on disk.
-    pub fn stop(self, session: &mut Session) -> Option<PeakMap> {
-        let rel_end = self.rel_sample_position();
+    /// Ends the recording once every sample is on disk.
+    pub fn stop(self) -> Recorded {
+        let end_sample = self.rel_sample_position();
         self.consumer_control.detach();
-        session.stop_recording(rel_end);
-        self.writer.finish()
+        Recorded {
+            end_sample,
+            peak_map: self.writer.finish(),
+        }
     }
 
     pub fn pause(&mut self) -> bool {

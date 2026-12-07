@@ -1,9 +1,8 @@
 use std::ops::Range;
 
 use crate::availability::Unavailable;
-use crate::capture::Capture;
+use crate::capture::{Capture, Recorded};
 use crate::mixer::Mixer;
-use crate::peak_map::PeakMap;
 use crate::playback::Playback;
 use crate::session::Session;
 
@@ -82,22 +81,16 @@ impl Transport {
         self.capture().map(|c| c.absolute(rel))
     }
 
-    pub fn start_recording(
-        &mut self,
-        session: &mut Session,
-        mixer: &Mixer,
-    ) -> Result<(), Unavailable> {
-        self.ensure_idle()?;
-        let armed: Vec<_> = mixer.armed_channels().cloned().collect();
-        let capture = Capture::start(&mixer.input_device, session, &armed)?;
+    /// Rolls with `capture`. The caller has checked the transport is
+    /// idle.
+    pub fn start_recording(&mut self, capture: Capture) {
+        debug_assert!(self.is_idle());
         self.state = TransportState::Recording(capture);
-        Ok(())
     }
 
-    /// Returns the recording's peak map, or `None` if nothing was
-    /// recording or the disk writer failed.
-    pub fn stop_recording(&mut self, session: &mut Session) -> Option<PeakMap> {
-        self.take_capture()?.stop(session)
+    /// `None` if nothing was recording.
+    pub fn stop_recording(&mut self) -> Option<Recorded> {
+        self.take_capture().map(Capture::stop)
     }
 
     pub fn pause(&mut self) {
