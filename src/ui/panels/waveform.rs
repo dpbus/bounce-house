@@ -25,8 +25,8 @@ struct MarkerColumn {
 }
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    match &app.review_peaks {
-        Some(peaks) => draw_review(frame, area, app, peaks),
+    match &app.review {
+        Some(review) => draw_review(frame, area, app, &review.peaks),
         None => draw_live(frame, area, app),
     }
 }

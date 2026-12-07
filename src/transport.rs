@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use crate::capture::{Capture, CaptureError};
 use crate::mixer::Mixer;
+use crate::peak_map::PeakMap;
 use crate::playback::Playback;
 use crate::session::Session;
 
@@ -115,10 +116,10 @@ impl Transport {
         Ok(())
     }
 
-    pub fn stop_recording(&mut self, session: &mut Session) {
-        if let Some(capture) = self.take_capture() {
-            capture.stop(session);
-        }
+    /// Returns the recording's peak map, or `None` if nothing was
+    /// recording or the disk writer failed.
+    pub fn stop_recording(&mut self, session: &mut Session) -> Option<PeakMap> {
+        self.take_capture()?.stop(session)
     }
 
     pub fn toggle_pause(&mut self) {

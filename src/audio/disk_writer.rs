@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use hound::{SampleFormat, WavSpec, WavWriter};
 
-use crate::peak_map::PeakMapBuilder;
+use crate::peak_map::{PeakMap, PeakMapBuilder};
 use crate::units::SampleRate;
 
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
@@ -24,7 +24,7 @@ pub struct ChannelOutput {
 pub struct DiskWriter {
     flushed_samples: Arc<AtomicU64>,
     stop_signal: Arc<AtomicBool>,
-    writer_thread: Option<JoinHandle<()>>,
+    writer_thread: Option<JoinHandle<PeakMap>>,
 }
 
 impl DiskWriter {
@@ -33,13 +33,12 @@ impl DiskWriter {
     /// at 48 kHz mono float32); past that the writer will fail — not
     /// currently guarded. `total_channel_count` is needed to
     /// demultiplex the interleaved rtrb stream. The recording's peak
-    /// map is built along the way and saved to `peak_map_path` on stop.
+    /// map is built along the way; `finish` hands it back.
     pub fn start(
         consumer: rtrb::Consumer<f32>,
         sample_rate: SampleRate,
         total_channel_count: u16,
         outputs: Vec<ChannelOutput>,
-        peak_map_path: PathBuf,
     ) -> Self {
         let stop_signal = Arc::new(AtomicBool::new(false));
         let flushed_samples = Arc::new(AtomicU64::new(0));
@@ -53,7 +52,6 @@ impl DiskWriter {
                     sample_rate,
                     total_channel_count,
                     outputs,
-                    peak_map_path,
                     stop_signal,
                     flushed_samples,
                 )
@@ -69,6 +67,13 @@ impl DiskWriter {
 
     pub fn flushed_samples(&self) -> Arc<AtomicU64> {
         self.flushed_samples.clone()
+    }
+
+    /// Stops writing, finalizes the WAVs and returns the recording's peak
+    /// map, or `None` if the writer thread died.
+    pub fn finish(mut self) -> Option<PeakMap> {
+        self.stop_signal.store(true, Ordering::Relaxed);
+        self.writer_thread.take()?.join().ok()
     }
 }
 
@@ -86,10 +91,9 @@ fn write_to_disk(
     sample_rate: SampleRate,
     total_channel_count: u16,
     outputs: Vec<ChannelOutput>,
-    peak_map_path: PathBuf,
     stop_signal: Arc<AtomicBool>,
     flushed_samples: Arc<AtomicU64>,
-) {
+) -> PeakMap {
     let total = total_channel_count as usize;
     let spec = WavSpec {
         channels: 1,
@@ -140,8 +144,7 @@ fn write_to_disk(
 
     flush_and_publish(&mut writers, samples_written, &flushed_samples);
     finalize_writers(writers);
-    // Unsaved just means the session gets scanned when next opened.
-    let _ = peak_map.finish().save(&peak_map_path);
+    peak_map.finish()
 }
 
 fn flush_and_publish(
@@ -171,7 +174,6 @@ fn finalize_writers(writers: Vec<WavWriter<BufWriter<File>>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::peak_map::PeakMap;
     use hound::WavReader;
     use tempfile::tempdir;
 
@@ -193,21 +195,17 @@ mod tests {
         ChannelOutput { channel, path }
     }
 
-    fn peaks_in(dir: &tempfile::TempDir) -> PathBuf {
-        dir.path().join("session.peaks")
-    }
-
     #[test]
-    fn saves_a_peak_map_of_the_routed_channels_on_drop() {
+    fn finish_returns_a_peak_map_of_the_routed_channels() {
         let dir = tempdir().unwrap();
         let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(1024);
 
-        // 10 frames per peak-map bucket.
         let outputs = vec![
             output(0, dir.path().join("ch0.wav")),
             output(1, dir.path().join("ch1.wav")),
         ];
-        let writer = DiskWriter::start(consumer, SampleRate(100), 3, outputs, peaks_in(&dir));
+        // 10 samples per peak-map bucket.
+        let writer = DiskWriter::start(consumer, SampleRate(100), 3, outputs);
 
         // Channel 2 is loudest but not routed, so it mustn't show up.
         // Channel 1 goes negative in the second bucket.
@@ -218,9 +216,8 @@ mod tests {
             }
         }
         drain_wait();
-        drop(writer);
+        let peak_map = writer.finish().expect("writer thread ran");
 
-        let peak_map = PeakMap::load(&peaks_in(&dir)).unwrap();
         assert_eq!(peak_map.peaks(), &[0.3, 0.6]);
     }
 
@@ -233,7 +230,7 @@ mod tests {
             output(0, dir.path().join("ch0.wav")),
             output(2, dir.path().join("ch2.wav")),
         ];
-        let writer = DiskWriter::start(consumer, SampleRate(48000), 4, outputs, peaks_in(&dir));
+        let writer = DiskWriter::start(consumer, SampleRate(48000), 4, outputs);
 
         // 3 frames of 4 interleaved channels. Channel 0 carries 1/2/3,
         // channel 2 carries 10/20/30. Channels 1 and 3 aren't routed
@@ -259,7 +256,7 @@ mod tests {
         let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(1024);
 
         let outputs = vec![output(0, dir.path().join("ch0.wav"))];
-        let writer = DiskWriter::start(consumer, SampleRate(48000), 2, outputs, peaks_in(&dir));
+        let writer = DiskWriter::start(consumer, SampleRate(48000), 2, outputs);
 
         // Two complete frames, then one partial (only ch0).
         // The partial should not be written since it never completes.
@@ -279,7 +276,7 @@ mod tests {
         let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(1024);
 
         let outputs = vec![output(1, dir.path().join("ch1.wav"))];
-        let writer = DiskWriter::start(consumer, SampleRate(48000), 2, outputs, peaks_in(&dir));
+        let writer = DiskWriter::start(consumer, SampleRate(48000), 2, outputs);
 
         // Push samples in unaligned chunks; the demux state is preserved
         // across pop() calls, so frames should still align correctly.

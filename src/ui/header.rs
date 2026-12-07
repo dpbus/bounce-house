@@ -1,4 +1,3 @@
-use chrono::Local;
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
@@ -15,17 +14,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
         .constraints([Constraint::Fill(1), Constraint::Length(RIGHT_COL_WIDTH)])
         .split(area);
 
-    frame.render_widget(Paragraph::new(status_line(app, view)), chunks[0]);
+    frame.render_widget(Paragraph::new(status_line(app)), chunks[0]);
     if let Some(line) = flash_line(view) {
         frame.render_widget(Paragraph::new(line).right_aligned(), chunks[1]);
     }
 }
 
-fn status_line(app: &App, view: &View) -> Line<'static> {
-    let mut spans = session_duration_spans(app, view);
+fn status_line(app: &App) -> Line<'static> {
+    let mut spans = session_duration_spans(app);
     if app.session.has_recording() {
         spans.extend(separator());
-        if app.session.is_reopened() {
+        if app.is_past_session() {
             spans.push(Span::styled(
                 "Reviewing  ",
                 Style::default()
@@ -44,11 +43,11 @@ fn separator() -> Vec<Span<'static>> {
 
 /// Time since the app started while live; once a recording is finished
 /// it's that recording's length instead, so it stops counting.
-fn session_duration_spans(app: &App, view: &View) -> Vec<Span<'static>> {
+fn session_duration_spans(app: &App) -> Vec<Span<'static>> {
     let secs = if app.is_reviewing() {
         app.recording_duration_secs().unwrap_or(0)
     } else {
-        (Local::now() - view.started_at).num_seconds().max(0) as u64
+        app.live_secs()
     };
     vec![
         Span::styled("Session ", Style::default().fg(Color::DarkGray)),

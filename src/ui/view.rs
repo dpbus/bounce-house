@@ -31,8 +31,6 @@ pub struct View {
     last_template_load: Option<Flash<String>>,
     pub channel_strips: ChannelStrips,
     pub total_ticks: u64,
-    /// App-launch time, for the "Session HH:MM:SS" header timer.
-    pub started_at: DateTime<Local>,
 }
 
 /// Rails-style "flash": pairs a value with the moment it was set, so
@@ -67,7 +65,6 @@ impl View {
             last_template_load: None,
             channel_strips: ChannelStrips::new(),
             total_ticks: 0,
-            started_at: Local::now(),
         }
     }
 

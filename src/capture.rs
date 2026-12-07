@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::audio::{ChannelOutput, ConsumerControl, DiskWriter, InputDevice};
 use crate::channel::Channel;
+use crate::peak_map::PeakMap;
 use crate::session::Session;
 
 #[derive(Debug)]
@@ -52,7 +53,6 @@ impl Capture {
             input_device.sample_rate(),
             input_device.channel_count(),
             outputs,
-            session.peak_map_path(),
         );
 
         Ok(Self {
@@ -65,11 +65,13 @@ impl Capture {
         })
     }
 
-    pub fn stop(self, session: &mut Session) {
+    /// Ends the recording and returns its peak map, once every sample
+    /// is on disk.
+    pub fn stop(self, session: &mut Session) -> Option<PeakMap> {
         let rel_end = self.rel_sample_position();
         self.consumer_control.detach();
         session.stop_recording(rel_end);
-        // self drops here, joining the writer thread
+        self.writer.finish()
     }
 
     pub fn pause(&mut self) -> bool {

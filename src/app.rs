@@ -1,6 +1,8 @@
 use std::io;
 use std::path::Path;
 
+use chrono::{DateTime, Local};
+
 use uuid::Uuid;
 
 use crate::audio::DeviceInfo;
@@ -20,12 +22,20 @@ pub struct App {
     pub mixer: Mixer,
     pub transport: Transport,
     pub bounce_pool: BouncePool,
-    /// The whole recording's waveform once it's finished: after Stop,
-    /// or for a session opened from disk. `None` while live.
-    pub review_peaks: Option<ReviewPeaks>,
+    /// Set while a finished recording is on screen; `None` while live.
+    pub review: Option<Review>,
+    /// When the current session was started, for the live clock.
+    live_since: DateTime<Local>,
     /// Sessions swapped out (Ctrl+N, Ctrl+O) while their bounces were
     /// still running, kept until those finish so the results are saved.
     sessions_awaiting_bounces: Vec<Session>,
+}
+
+/// A finished recording on screen: just stopped, or opened from disk.
+pub struct Review {
+    pub peaks: ReviewPeaks,
+    /// Opened from the session list rather than recorded just now.
+    pub past_session: bool,
 }
 
 #[derive(Debug)]
@@ -55,14 +65,23 @@ impl App {
             mixer: Mixer::start(&info),
             transport: Transport::new(),
             bounce_pool: BouncePool::start(),
-            review_peaks: None,
+            review: None,
+            live_since: Local::now(),
             sessions_awaiting_bounces: Vec::new(),
         }
     }
 
-    /// A finished recording is on screen: after Stop, or opened from disk.
     pub fn is_reviewing(&self) -> bool {
-        self.review_peaks.is_some()
+        self.review.is_some()
+    }
+
+    pub fn is_past_session(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.past_session)
+    }
+
+    /// Seconds since the current session started.
+    pub fn live_secs(&self) -> u64 {
+        (Local::now() - self.live_since).num_seconds().max(0) as u64
     }
 
     pub fn recording_duration_secs(&self) -> Option<u64> {
@@ -77,8 +96,8 @@ impl App {
     pub fn tick(&mut self) {
         self.apply_bounce_events();
         self.stop_finished_playback();
-        if let Some(peaks) = &mut self.review_peaks {
-            peaks.poll();
+        if let Some(review) = &mut self.review {
+            review.peaks.poll();
         }
         let recorded = self.transport.capture().is_some_and(|c| !c.is_paused());
         self.mixer.drain_observations(recorded);
@@ -126,7 +145,6 @@ impl App {
         }
         self.transport
             .start_recording(&mut self.session, &self.mixer)?;
-        self.review_peaks = None;
         Ok(())
     }
 
@@ -147,19 +165,17 @@ impl App {
         {
             // Still bouncing in memory, so carry on with that copy; the
             // one on disk would restart its bounces.
-            let mut session = self.sessions_awaiting_bounces.swap_remove(i);
-            session.mark_reopened();
-            self.replace_session(session);
+            let session = self.sessions_awaiting_bounces.swap_remove(i);
+            self.replace_session(session, true);
         } else {
             let mut session =
                 Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
             session.finish_interrupted_recording();
-            self.replace_session(session);
+            self.replace_session(session, true);
             for take in self.session.takes_to_rebounce() {
                 self.dispatch_bounce(take);
             }
         }
-        self.open_review_peaks();
         Ok(())
     }
 
@@ -173,35 +189,48 @@ impl App {
             return Ok(());
         }
         let sample_rate = self.mixer.input_device.sample_rate();
-        self.replace_session(Session::new(sample_rate, &self.settings));
-        self.review_peaks = None;
+        self.replace_session(Session::new(sample_rate, &self.settings), false);
         Ok(())
     }
 
-    /// Swaps in `session`, keeping the old one around until its bounces
-    /// finish.
-    fn replace_session(&mut self, session: Session) {
+    /// The one place the current session changes. Sets up review to
+    /// match it, and keeps the old one around until its bounces finish.
+    fn replace_session(&mut self, session: Session, past_session: bool) {
         self.transport.stop_playback();
         let old = std::mem::replace(&mut self.session, session);
         if old.has_bounces_in_flight() {
             self.sessions_awaiting_bounces.push(old);
         }
-    }
-
-    pub fn stop_recording(&mut self) {
-        self.transport.stop_recording(&mut self.session);
-        self.open_review_peaks();
-    }
-
-    /// The disk writer saves the peak map as recording stops, so after
-    /// Stop this loads it; older sessions get scanned instead.
-    fn open_review_peaks(&mut self) {
-        self.review_peaks = self.session.has_recording().then(|| {
-            ReviewPeaks::open(
+        self.live_since = Local::now();
+        self.review = self.session.has_recording().then(|| Review {
+            peaks: ReviewPeaks::open(
                 self.session.peak_map_path(),
                 self.session.recording_track_paths(),
                 self.session.sample_rate(),
-            )
+            ),
+            past_session,
+        });
+    }
+
+    pub fn stop_recording(&mut self) {
+        if !self.transport.is_recording() {
+            return;
+        }
+        let peaks = match self.transport.stop_recording(&mut self.session) {
+            Some(peak_map) => {
+                // Unsaved just means the next open scans the tracks.
+                let _ = peak_map.save(&self.session.peak_map_path());
+                ReviewPeaks::Saved(peak_map)
+            }
+            None => ReviewPeaks::open(
+                self.session.peak_map_path(),
+                self.session.recording_track_paths(),
+                self.session.sample_rate(),
+            ),
+        };
+        self.review = Some(Review {
+            peaks,
+            past_session: false,
         });
     }
 
