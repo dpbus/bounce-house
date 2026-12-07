@@ -4,10 +4,11 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::App;
 use crate::ui::ModalOutcome;
+use crate::ui::keymap::{BINDINGS, Binding, HELP_GROUPS};
 use crate::ui::view::View;
 use crate::ui::widgets::{key_hint, modal};
 
-const CONTENT_WIDTH: u16 = 50;
+const CONTENT_WIDTH: u16 = 58;
 const KEY_COL_WIDTH: usize = 11;
 
 pub struct HelpModal;
@@ -47,42 +48,30 @@ impl HelpModal {
 
 fn body_lines() -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-
-    section(&mut lines, "Recording");
-    entry(&mut lines, "T", "drop marker and name take");
-    entry(&mut lines, "Space", "drop marker");
-    entry(&mut lines, "N", "name or rename last take");
-    entry(&mut lines, "L", "takes: name, rename, merge, play");
-    entry(&mut lines, "Backspace", "unmark last marker");
-    entry(&mut lines, "P", "pause / resume");
-    entry(&mut lines, "Esc", "stop");
-    blank(&mut lines);
-
-    section(&mut lines, "Sessions");
-    entry(
-        &mut lines,
-        "Ctrl+N",
-        "new session (to record again after Stop)",
-    );
-    entry(&mut lines, "Ctrl+O", "open a past session");
-    blank(&mut lines);
-
-    section(&mut lines, "Templates");
-    entry(&mut lines, "Ctrl+S", "save as template");
-    entry(&mut lines, "Ctrl+L", "load template");
-    blank(&mut lines);
-
-    section(&mut lines, "Channels");
-    entry(&mut lines, "C", "open channel picker");
-    blank(&mut lines);
-
-    section(&mut lines, "App");
-    entry(&mut lines, "W", "cycle waveform window");
-    entry(&mut lines, ",", "settings");
-    entry(&mut lines, "Q / Esc", "quit");
-    entry(&mut lines, "?", "open this help");
-
+    for (group, title) in HELP_GROUPS {
+        if !lines.is_empty() {
+            blank(&mut lines);
+        }
+        section(&mut lines, title);
+        for binding in BINDINGS {
+            if let Some((g, text)) = binding.help
+                && g == group
+            {
+                entry(&mut lines, &keys_label(binding), text);
+            }
+        }
+    }
     lines
+}
+
+/// Every key for the binding, spelled out: `Ctrl+N`, `Esc / R`.
+fn keys_label(binding: &Binding) -> String {
+    binding
+        .keys
+        .iter()
+        .map(|k| k.label().replacen('^', "Ctrl+", 1))
+        .collect::<Vec<_>>()
+        .join(" / ")
 }
 
 fn section(lines: &mut Vec<Line<'static>>, label: &str) {

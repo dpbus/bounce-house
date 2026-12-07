@@ -1,9 +1,8 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 
 use crate::app::App;
-use crate::availability::Kind;
 use crate::dispatch::{Action, fire};
-use crate::transport::TransportMode;
+use crate::ui::keymap::{KeyAction, action_for};
 use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
     SessionPickerModal, SettingsModal, TakesModal,
@@ -17,145 +16,12 @@ pub enum Outcome {
 }
 
 pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
-    let action = decide_with_state(app.transport.mode(), key);
+    let action = action_for(app.transport.mode(), key);
     match action.kind().map(|kind| app.check(kind)) {
         Some(Err(why)) => view.flash_refusal(why),
         _ => apply(app, view, action),
     }
     Outcome::Continue
-}
-
-/// Decisions made by inspecting key + current state. Kept separate
-/// from `apply` so `decide` is testable against `&App` without needing
-/// the mutable plumbing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum KeyAction {
-    None,
-    StartRecording,
-    OpenConfirmStop,
-    OpenConfirmQuit,
-    OpenChannelPicker,
-    CycleWaveformWindow,
-    TogglePlayback,
-    DropMarker,
-    MarkAndNameTake,
-    NameLastSegment,
-    OpenTakes,
-    OpenSessionPicker,
-    NewSession,
-    DeleteLastMarker,
-    TogglePause,
-    OpenSaveTemplate,
-    OpenLoadTemplate,
-    OpenSettings,
-    OpenHelp,
-    ScrollStripsLeft,
-    ScrollStripsRight,
-}
-
-impl KeyAction {
-    /// What `App::check` must allow first; `None` for keys that are
-    /// always available.
-    fn kind(self) -> Option<Kind> {
-        Some(match self {
-            KeyAction::StartRecording => Kind::Record,
-            KeyAction::OpenConfirmStop => Kind::Stop,
-            KeyAction::TogglePause => Kind::Pause,
-            KeyAction::DropMarker | KeyAction::MarkAndNameTake => Kind::Mark,
-            KeyAction::DeleteLastMarker => Kind::Unmark,
-            KeyAction::NameLastSegment => Kind::NameTake,
-            KeyAction::OpenTakes => Kind::Takes,
-            KeyAction::TogglePlayback => Kind::Play,
-            KeyAction::NewSession => Kind::NewSession,
-            KeyAction::OpenSessionPicker => Kind::OpenSession,
-            KeyAction::OpenChannelPicker | KeyAction::OpenLoadTemplate => Kind::EditSetup,
-            KeyAction::OpenSaveTemplate => Kind::SaveTemplate,
-            KeyAction::OpenSettings => Kind::Settings,
-            KeyAction::None
-            | KeyAction::OpenConfirmQuit
-            | KeyAction::CycleWaveformWindow
-            | KeyAction::OpenHelp
-            | KeyAction::ScrollStripsLeft
-            | KeyAction::ScrollStripsRight => return None,
-        })
-    }
-}
-
-fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
-    use KeyCode::*;
-    match mode {
-        TransportMode::Recording => match key.code {
-            Esc | Char('r') | Char('R') => KeyAction::OpenConfirmStop,
-            Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char(' ') => KeyAction::DropMarker,
-            Char('t') | Char('T') => KeyAction::MarkAndNameTake,
-            Char('n') | Char('N') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::NameLastSegment
-            }
-            Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenTakes
-            }
-            Char('p') | Char('P') => KeyAction::TogglePause,
-            Char('[') => KeyAction::ScrollStripsLeft,
-            Char(']') => KeyAction::ScrollStripsRight,
-            Backspace => KeyAction::DeleteLastMarker,
-            Char('?') => KeyAction::OpenHelp,
-            _ => KeyAction::None,
-        },
-        TransportMode::Paused => match key.code {
-            Esc | Char('r') | Char('R') => KeyAction::OpenConfirmStop,
-            Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char('n') | Char('N') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::NameLastSegment
-            }
-            Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenTakes
-            }
-            Char('p') | Char('P') => KeyAction::TogglePause,
-            Char('[') => KeyAction::ScrollStripsLeft,
-            Char(']') => KeyAction::ScrollStripsRight,
-            Backspace => KeyAction::DeleteLastMarker,
-            Char('?') => KeyAction::OpenHelp,
-            _ => KeyAction::None,
-        },
-        TransportMode::Idle => match key.code {
-            Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenSaveTemplate
-            }
-            Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenLoadTemplate
-            }
-            Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenSessionPicker
-            }
-            Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::NewSession,
-            Char(',') => KeyAction::OpenSettings,
-            Char('q') | Char('Q') | Esc => KeyAction::OpenConfirmQuit,
-            Char('r') | Char('R') => KeyAction::StartRecording,
-            Char(' ') => KeyAction::TogglePlayback,
-            Char('c') | Char('C') => KeyAction::OpenChannelPicker,
-            Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char('n') | Char('N') => KeyAction::NameLastSegment,
-            Char('l') | Char('L') => KeyAction::OpenTakes,
-            Char('[') => KeyAction::ScrollStripsLeft,
-            Char(']') => KeyAction::ScrollStripsRight,
-            Char('?') => KeyAction::OpenHelp,
-            _ => KeyAction::None,
-        },
-        TransportMode::Playing => match key.code {
-            Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenSessionPicker
-            }
-            Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::NewSession,
-            Char(' ') | Esc => KeyAction::TogglePlayback,
-            Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                KeyAction::OpenTakes
-            }
-            Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char('?') => KeyAction::OpenHelp,
-            _ => KeyAction::None,
-        },
-    }
 }
 
 fn open_naming_for_last_segment(app: &App, view: &mut View) {
@@ -215,7 +81,11 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
     use super::*;
+    use crate::availability::Kind;
+    use crate::transport::TransportMode;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
@@ -228,11 +98,11 @@ mod tests {
     #[test]
     fn idle_r_starts_recording() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('r'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('r'))),
             KeyAction::StartRecording
         );
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('R'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('R'))),
             KeyAction::StartRecording
         );
     }
@@ -241,7 +111,7 @@ mod tests {
     fn idle_q_or_esc_opens_quit_confirm() {
         for code in [KeyCode::Char('q'), KeyCode::Char('Q'), KeyCode::Esc] {
             assert_eq!(
-                decide_with_state(TransportMode::Idle, key(code)),
+                action_for(TransportMode::Idle, key(code)),
                 KeyAction::OpenConfirmQuit,
                 "unexpected for {code:?}"
             );
@@ -251,7 +121,7 @@ mod tests {
     #[test]
     fn idle_c_opens_channel_picker() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('c'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('c'))),
             KeyAction::OpenChannelPicker
         );
     }
@@ -264,7 +134,7 @@ mod tests {
             TransportMode::Paused,
         ] {
             assert_eq!(
-                decide_with_state(mode, key(KeyCode::Char('l'))),
+                action_for(mode, key(KeyCode::Char('l'))),
                 KeyAction::OpenTakes,
                 "{mode:?}"
             );
@@ -275,7 +145,7 @@ mod tests {
     fn ctrl_o_opens_sessions_when_idle_or_playing() {
         for mode in [TransportMode::Idle, TransportMode::Playing] {
             assert_eq!(
-                decide_with_state(mode, ctrl(KeyCode::Char('o'))),
+                action_for(mode, ctrl(KeyCode::Char('o'))),
                 KeyAction::OpenSessionPicker,
                 "{mode:?}"
             );
@@ -293,13 +163,13 @@ mod tests {
     fn ctrl_n_starts_a_new_session_when_idle_or_playing() {
         for mode in [TransportMode::Idle, TransportMode::Playing] {
             assert_eq!(
-                decide_with_state(mode, ctrl(KeyCode::Char('n'))),
+                action_for(mode, ctrl(KeyCode::Char('n'))),
                 KeyAction::NewSession,
                 "{mode:?}"
             );
         }
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('n'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('n'))),
             KeyAction::NameLastSegment,
             "plain N still names a take"
         );
@@ -309,7 +179,7 @@ mod tests {
     fn ctrl_n_does_nothing_while_recording_or_paused() {
         for mode in [TransportMode::Recording, TransportMode::Paused] {
             assert_eq!(
-                decide_with_state(mode, ctrl(KeyCode::Char('n'))),
+                action_for(mode, ctrl(KeyCode::Char('n'))),
                 KeyAction::None,
                 "{mode:?}"
             );
@@ -320,7 +190,7 @@ mod tests {
     fn ctrl_o_does_nothing_while_recording_or_paused() {
         for mode in [TransportMode::Recording, TransportMode::Paused] {
             assert_eq!(
-                decide_with_state(mode, ctrl(KeyCode::Char('o'))),
+                action_for(mode, ctrl(KeyCode::Char('o'))),
                 KeyAction::None,
                 "{mode:?}"
             );
@@ -330,7 +200,7 @@ mod tests {
     #[test]
     fn l_opens_takes_while_playing() {
         assert_eq!(
-            decide_with_state(TransportMode::Playing, key(KeyCode::Char('l'))),
+            action_for(TransportMode::Playing, key(KeyCode::Char('l'))),
             KeyAction::OpenTakes
         );
     }
@@ -338,7 +208,7 @@ mod tests {
     #[test]
     fn ctrl_l_still_loads_template_when_idle() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, ctrl(KeyCode::Char('l'))),
+            action_for(TransportMode::Idle, ctrl(KeyCode::Char('l'))),
             KeyAction::OpenLoadTemplate
         );
     }
@@ -346,7 +216,7 @@ mod tests {
     #[test]
     fn idle_n_names_last_segment() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('n'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('n'))),
             KeyAction::NameLastSegment
         );
     }
@@ -354,12 +224,12 @@ mod tests {
     #[test]
     fn idle_ctrl_s_opens_save_template() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, ctrl(KeyCode::Char('s'))),
+            action_for(TransportMode::Idle, ctrl(KeyCode::Char('s'))),
             KeyAction::OpenSaveTemplate
         );
         // Bare 's' should not.
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('s'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('s'))),
             KeyAction::None
         );
     }
@@ -367,7 +237,7 @@ mod tests {
     #[test]
     fn idle_ctrl_l_opens_load_template() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, ctrl(KeyCode::Char('l'))),
+            action_for(TransportMode::Idle, ctrl(KeyCode::Char('l'))),
             KeyAction::OpenLoadTemplate
         );
     }
@@ -375,7 +245,7 @@ mod tests {
     #[test]
     fn idle_comma_opens_settings() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char(','))),
+            action_for(TransportMode::Idle, key(KeyCode::Char(','))),
             KeyAction::OpenSettings
         );
     }
@@ -383,7 +253,7 @@ mod tests {
     #[test]
     fn idle_question_opens_help() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('?'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('?'))),
             KeyAction::OpenHelp
         );
     }
@@ -391,7 +261,7 @@ mod tests {
     #[test]
     fn idle_w_cycles_waveform_window() {
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('w'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('w'))),
             KeyAction::CycleWaveformWindow
         );
     }
@@ -400,7 +270,7 @@ mod tests {
     fn idle_p_does_nothing() {
         // Pause only meaningful while recording.
         assert_eq!(
-            decide_with_state(TransportMode::Idle, key(KeyCode::Char('p'))),
+            action_for(TransportMode::Idle, key(KeyCode::Char('p'))),
             KeyAction::None
         );
     }
@@ -409,7 +279,7 @@ mod tests {
     fn idle_unmapped_keys_yield_none() {
         for code in [KeyCode::Char('x'), KeyCode::Tab, KeyCode::F(1), KeyCode::Up] {
             assert_eq!(
-                decide_with_state(TransportMode::Idle, key(code)),
+                action_for(TransportMode::Idle, key(code)),
                 KeyAction::None,
                 "unexpected for {code:?}"
             );
@@ -420,7 +290,7 @@ mod tests {
     fn recording_r_or_esc_opens_stop_confirm() {
         for code in [KeyCode::Char('r'), KeyCode::Char('R'), KeyCode::Esc] {
             assert_eq!(
-                decide_with_state(TransportMode::Recording, key(code)),
+                action_for(TransportMode::Recording, key(code)),
                 KeyAction::OpenConfirmStop,
                 "unexpected for {code:?}"
             );
@@ -430,7 +300,7 @@ mod tests {
     #[test]
     fn recording_space_drops_marker() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char(' '))),
+            action_for(TransportMode::Recording, key(KeyCode::Char(' '))),
             KeyAction::DropMarker
         );
     }
@@ -438,7 +308,7 @@ mod tests {
     #[test]
     fn recording_t_marks_and_names_take() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char('t'))),
+            action_for(TransportMode::Recording, key(KeyCode::Char('t'))),
             KeyAction::MarkAndNameTake
         );
     }
@@ -446,7 +316,7 @@ mod tests {
     #[test]
     fn recording_n_names_last_segment() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char('n'))),
+            action_for(TransportMode::Recording, key(KeyCode::Char('n'))),
             KeyAction::NameLastSegment
         );
     }
@@ -454,7 +324,7 @@ mod tests {
     #[test]
     fn recording_p_toggles_pause() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char('p'))),
+            action_for(TransportMode::Recording, key(KeyCode::Char('p'))),
             KeyAction::TogglePause
         );
     }
@@ -462,7 +332,7 @@ mod tests {
     #[test]
     fn recording_backspace_deletes_last_marker() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Backspace)),
+            action_for(TransportMode::Recording, key(KeyCode::Backspace)),
             KeyAction::DeleteLastMarker
         );
     }
@@ -471,7 +341,7 @@ mod tests {
     fn recording_q_does_nothing() {
         // While recording, q is intentionally not bound — user must stop first.
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char('q'))),
+            action_for(TransportMode::Recording, key(KeyCode::Char('q'))),
             KeyAction::None
         );
     }
@@ -480,15 +350,15 @@ mod tests {
     fn recording_settings_and_templates_unbound() {
         // No mid-recording template/settings access.
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char(','))),
+            action_for(TransportMode::Recording, key(KeyCode::Char(','))),
             KeyAction::None
         );
         assert_eq!(
-            decide_with_state(TransportMode::Recording, ctrl(KeyCode::Char('s'))),
+            action_for(TransportMode::Recording, ctrl(KeyCode::Char('s'))),
             KeyAction::None
         );
         assert_eq!(
-            decide_with_state(TransportMode::Recording, ctrl(KeyCode::Char('l'))),
+            action_for(TransportMode::Recording, ctrl(KeyCode::Char('l'))),
             KeyAction::None
         );
     }
@@ -496,7 +366,7 @@ mod tests {
     #[test]
     fn recording_w_still_cycles_waveform() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char('w'))),
+            action_for(TransportMode::Recording, key(KeyCode::Char('w'))),
             KeyAction::CycleWaveformWindow
         );
     }
@@ -504,7 +374,7 @@ mod tests {
     #[test]
     fn recording_question_still_opens_help() {
         assert_eq!(
-            decide_with_state(TransportMode::Recording, key(KeyCode::Char('?'))),
+            action_for(TransportMode::Recording, key(KeyCode::Char('?'))),
             KeyAction::OpenHelp
         );
     }
@@ -512,34 +382,25 @@ mod tests {
     #[test]
     fn paused_p_toggles_pause() {
         assert_eq!(
-            decide_with_state(TransportMode::Paused, key(KeyCode::Char('p'))),
+            action_for(TransportMode::Paused, key(KeyCode::Char('p'))),
             KeyAction::TogglePause
         );
     }
 
     #[test]
-    fn paused_space_does_nothing() {
-        // Can't drop a marker on a frozen timeline.
-        assert_eq!(
-            decide_with_state(TransportMode::Paused, key(KeyCode::Char(' '))),
-            KeyAction::None
-        );
-    }
-
-    #[test]
-    fn paused_t_does_nothing() {
-        // T drops a marker, same disable rationale as Space.
-        assert_eq!(
-            decide_with_state(TransportMode::Paused, key(KeyCode::Char('t'))),
-            KeyAction::None
-        );
+    fn paused_space_and_t_are_marks_that_check_refuses() {
+        // Can't drop a marker on a frozen timeline; check says why.
+        for code in [KeyCode::Char(' '), KeyCode::Char('t')] {
+            let action = action_for(TransportMode::Paused, key(code));
+            assert_eq!(action.kind(), Some(Kind::Mark), "for {code:?}");
+        }
     }
 
     #[test]
     fn paused_n_still_names_last_segment() {
         // Naming an existing take is fine while paused.
         assert_eq!(
-            decide_with_state(TransportMode::Paused, key(KeyCode::Char('n'))),
+            action_for(TransportMode::Paused, key(KeyCode::Char('n'))),
             KeyAction::NameLastSegment
         );
     }
@@ -548,7 +409,7 @@ mod tests {
     fn paused_r_or_esc_still_opens_stop_confirm() {
         for code in [KeyCode::Char('r'), KeyCode::Char('R'), KeyCode::Esc] {
             assert_eq!(
-                decide_with_state(TransportMode::Paused, key(code)),
+                action_for(TransportMode::Paused, key(code)),
                 KeyAction::OpenConfirmStop,
                 "unexpected for {code:?}"
             );
@@ -558,7 +419,7 @@ mod tests {
     #[test]
     fn paused_backspace_still_deletes_last_marker() {
         assert_eq!(
-            decide_with_state(TransportMode::Paused, key(KeyCode::Backspace)),
+            action_for(TransportMode::Paused, key(KeyCode::Backspace)),
             KeyAction::DeleteLastMarker
         );
     }
@@ -566,7 +427,7 @@ mod tests {
     #[test]
     fn paused_w_still_cycles_waveform() {
         assert_eq!(
-            decide_with_state(TransportMode::Paused, key(KeyCode::Char('w'))),
+            action_for(TransportMode::Paused, key(KeyCode::Char('w'))),
             KeyAction::CycleWaveformWindow
         );
     }
@@ -575,7 +436,7 @@ mod tests {
     fn playing_space_or_esc_stops_playback() {
         for code in [KeyCode::Char(' '), KeyCode::Esc] {
             assert_eq!(
-                decide_with_state(TransportMode::Playing, key(code)),
+                action_for(TransportMode::Playing, key(code)),
                 KeyAction::TogglePlayback,
                 "unexpected for {code:?}"
             );
@@ -585,7 +446,7 @@ mod tests {
     #[test]
     fn playing_w_still_cycles_waveform() {
         assert_eq!(
-            decide_with_state(TransportMode::Playing, key(KeyCode::Char('w'))),
+            action_for(TransportMode::Playing, key(KeyCode::Char('w'))),
             KeyAction::CycleWaveformWindow
         );
     }
@@ -593,7 +454,7 @@ mod tests {
     #[test]
     fn playing_question_still_opens_help() {
         assert_eq!(
-            decide_with_state(TransportMode::Playing, key(KeyCode::Char('?'))),
+            action_for(TransportMode::Playing, key(KeyCode::Char('?'))),
             KeyAction::OpenHelp
         );
     }
@@ -602,7 +463,7 @@ mod tests {
     fn playing_r_does_nothing() {
         // Can't start a recording while playback is live.
         assert_eq!(
-            decide_with_state(TransportMode::Playing, key(KeyCode::Char('r'))),
+            action_for(TransportMode::Playing, key(KeyCode::Char('r'))),
             KeyAction::None
         );
     }
@@ -610,15 +471,15 @@ mod tests {
     #[test]
     fn playing_settings_and_templates_unbound() {
         assert_eq!(
-            decide_with_state(TransportMode::Playing, key(KeyCode::Char(','))),
+            action_for(TransportMode::Playing, key(KeyCode::Char(','))),
             KeyAction::None
         );
         assert_eq!(
-            decide_with_state(TransportMode::Playing, ctrl(KeyCode::Char('s'))),
+            action_for(TransportMode::Playing, ctrl(KeyCode::Char('s'))),
             KeyAction::None
         );
         assert_eq!(
-            decide_with_state(TransportMode::Playing, ctrl(KeyCode::Char('l'))),
+            action_for(TransportMode::Playing, ctrl(KeyCode::Char('l'))),
             KeyAction::None
         );
     }

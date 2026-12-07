@@ -1,0 +1,382 @@
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::availability::Kind;
+use crate::transport::TransportMode;
+
+/// What a key asks for. The key handler carries it out once
+/// `App::check` allows its `Kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyAction {
+    None,
+    StartRecording,
+    OpenConfirmStop,
+    OpenConfirmQuit,
+    OpenChannelPicker,
+    CycleWaveformWindow,
+    TogglePlayback,
+    DropMarker,
+    MarkAndNameTake,
+    NameLastSegment,
+    OpenTakes,
+    OpenSessionPicker,
+    NewSession,
+    DeleteLastMarker,
+    TogglePause,
+    OpenSaveTemplate,
+    OpenLoadTemplate,
+    OpenSettings,
+    OpenHelp,
+    ScrollStripsLeft,
+    ScrollStripsRight,
+}
+
+impl KeyAction {
+    /// What `App::check` must allow first; `None` for keys that are
+    /// always available.
+    pub fn kind(self) -> Option<Kind> {
+        Some(match self {
+            KeyAction::StartRecording => Kind::Record,
+            KeyAction::OpenConfirmStop => Kind::Stop,
+            KeyAction::TogglePause => Kind::Pause,
+            KeyAction::DropMarker | KeyAction::MarkAndNameTake => Kind::Mark,
+            KeyAction::DeleteLastMarker => Kind::Unmark,
+            KeyAction::NameLastSegment => Kind::NameTake,
+            KeyAction::OpenTakes => Kind::Takes,
+            KeyAction::TogglePlayback => Kind::Play,
+            KeyAction::NewSession => Kind::NewSession,
+            KeyAction::OpenSessionPicker => Kind::OpenSession,
+            KeyAction::OpenChannelPicker | KeyAction::OpenLoadTemplate => Kind::EditSetup,
+            KeyAction::OpenSaveTemplate => Kind::SaveTemplate,
+            KeyAction::OpenSettings => Kind::Settings,
+            KeyAction::None
+            | KeyAction::OpenConfirmQuit
+            | KeyAction::CycleWaveformWindow
+            | KeyAction::OpenHelp
+            | KeyAction::ScrollStripsLeft
+            | KeyAction::ScrollStripsRight => return None,
+        })
+    }
+}
+
+/// One key, with or without Ctrl. Letters match either case.
+#[derive(Clone, Copy, Debug)]
+pub struct Chord {
+    code: KeyCode,
+    ctrl: bool,
+}
+
+const fn key(c: char) -> Chord {
+    Chord {
+        code: KeyCode::Char(c),
+        ctrl: false,
+    }
+}
+
+const fn ctrl(c: char) -> Chord {
+    Chord {
+        code: KeyCode::Char(c),
+        ctrl: true,
+    }
+}
+
+const fn special(code: KeyCode) -> Chord {
+    Chord { code, ctrl: false }
+}
+
+const SPACE: Chord = key(' ');
+const ESC: Chord = special(KeyCode::Esc);
+const BACKSPACE: Chord = special(KeyCode::Backspace);
+
+impl Chord {
+    fn matches(&self, event: KeyEvent) -> bool {
+        let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        ctrl == self.ctrl
+            && match (self.code, event.code) {
+                (KeyCode::Char(a), KeyCode::Char(b)) => a.eq_ignore_ascii_case(&b),
+                (a, b) => a == b,
+            }
+    }
+
+    /// How the footer shows it: `^N`, `Space`, `R`.
+    pub fn label(&self) -> String {
+        let name = match self.code {
+            KeyCode::Char(' ') => "Space".to_string(),
+            KeyCode::Char(c) => c.to_ascii_uppercase().to_string(),
+            KeyCode::Esc => "Esc".to_string(),
+            KeyCode::Backspace => "Backspace".to_string(),
+            other => format!("{other:?}"),
+        };
+        if self.ctrl { format!("^{name}") } else { name }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Recording,
+    Playback,
+    Sessions,
+    Templates,
+    Channels,
+    App,
+}
+
+pub const HELP_GROUPS: [(Group, &str); 6] = [
+    (Group::Recording, "Recording"),
+    (Group::Playback, "Playback"),
+    (Group::Sessions, "Sessions"),
+    (Group::Templates, "Templates"),
+    (Group::Channels, "Channels"),
+    (Group::App, "App"),
+];
+
+pub struct Binding {
+    pub keys: &'static [Chord],
+    modes: &'static [TransportMode],
+    pub action: KeyAction,
+    /// Label in the footer, in table order.
+    pub footer: Option<&'static str>,
+    pub help: Option<(Group, &'static str)>,
+}
+
+use TransportMode::{Idle, Paused, Playing, Recording};
+
+const ROLLING: &[TransportMode] = &[Recording, Paused];
+const NOT_PLAYING: &[TransportMode] = &[Idle, Recording, Paused];
+const NOT_ROLLING: &[TransportMode] = &[Idle, Playing];
+const ALWAYS: &[TransportMode] = &[Idle, Recording, Paused, Playing];
+
+/// Every key, once. Key handling, the footer and help all read it.
+pub const BINDINGS: &[Binding] = &[
+    Binding {
+        keys: &[key('r')],
+        modes: &[Idle],
+        action: KeyAction::StartRecording,
+        footer: Some("record"),
+        help: Some((Group::Recording, "record")),
+    },
+    Binding {
+        keys: &[ctrl('n')],
+        modes: NOT_ROLLING,
+        action: KeyAction::NewSession,
+        footer: Some("new session"),
+        help: Some((Group::Sessions, "new session, to record again")),
+    },
+    Binding {
+        keys: &[key('t')],
+        modes: ROLLING,
+        action: KeyAction::MarkAndNameTake,
+        footer: Some("take"),
+        help: Some((Group::Recording, "drop marker and name take")),
+    },
+    Binding {
+        keys: &[SPACE],
+        modes: ROLLING,
+        action: KeyAction::DropMarker,
+        footer: Some("mark"),
+        help: Some((Group::Recording, "drop marker")),
+    },
+    Binding {
+        keys: &[SPACE],
+        modes: &[Idle],
+        action: KeyAction::TogglePlayback,
+        footer: Some("play"),
+        help: Some((Group::Playback, "play / stop")),
+    },
+    Binding {
+        keys: &[SPACE, ESC],
+        modes: &[Playing],
+        action: KeyAction::TogglePlayback,
+        footer: Some("stop"),
+        help: None,
+    },
+    Binding {
+        keys: &[BACKSPACE],
+        modes: ROLLING,
+        action: KeyAction::DeleteLastMarker,
+        footer: Some("unmark"),
+        help: Some((Group::Recording, "unmark last marker")),
+    },
+    Binding {
+        keys: &[key('n')],
+        modes: NOT_PLAYING,
+        action: KeyAction::NameLastSegment,
+        footer: Some("name take"),
+        help: Some((Group::Recording, "name or rename last take")),
+    },
+    Binding {
+        keys: &[key('l')],
+        modes: ALWAYS,
+        action: KeyAction::OpenTakes,
+        footer: Some("takes"),
+        help: Some((Group::Recording, "takes: name, rename, merge, play")),
+    },
+    Binding {
+        keys: &[key('p')],
+        modes: &[Recording],
+        action: KeyAction::TogglePause,
+        footer: Some("pause"),
+        help: Some((Group::Recording, "pause / resume")),
+    },
+    Binding {
+        keys: &[key('p')],
+        modes: &[Paused],
+        action: KeyAction::TogglePause,
+        footer: Some("resume"),
+        help: None,
+    },
+    Binding {
+        keys: &[ESC, key('r')],
+        modes: ROLLING,
+        action: KeyAction::OpenConfirmStop,
+        footer: Some("stop"),
+        help: Some((Group::Recording, "stop (y to confirm)")),
+    },
+    Binding {
+        keys: &[ctrl('o')],
+        modes: NOT_ROLLING,
+        action: KeyAction::OpenSessionPicker,
+        footer: Some("open"),
+        help: Some((Group::Sessions, "open a past session")),
+    },
+    Binding {
+        keys: &[ctrl('s')],
+        modes: &[Idle],
+        action: KeyAction::OpenSaveTemplate,
+        footer: None,
+        help: Some((Group::Templates, "save as template")),
+    },
+    Binding {
+        keys: &[ctrl('l')],
+        modes: &[Idle],
+        action: KeyAction::OpenLoadTemplate,
+        footer: None,
+        help: Some((Group::Templates, "load template")),
+    },
+    Binding {
+        keys: &[key('c')],
+        modes: &[Idle],
+        action: KeyAction::OpenChannelPicker,
+        footer: None,
+        help: Some((Group::Channels, "open channel picker")),
+    },
+    Binding {
+        keys: &[key('w')],
+        modes: ALWAYS,
+        action: KeyAction::CycleWaveformWindow,
+        footer: None,
+        help: Some((Group::App, "cycle waveform window")),
+    },
+    Binding {
+        keys: &[key('[')],
+        modes: NOT_PLAYING,
+        action: KeyAction::ScrollStripsLeft,
+        footer: None,
+        help: None,
+    },
+    Binding {
+        keys: &[key(']')],
+        modes: NOT_PLAYING,
+        action: KeyAction::ScrollStripsRight,
+        footer: None,
+        help: None,
+    },
+    Binding {
+        keys: &[key(',')],
+        modes: &[Idle],
+        action: KeyAction::OpenSettings,
+        footer: None,
+        help: Some((Group::App, "settings")),
+    },
+    Binding {
+        keys: &[key('q'), ESC],
+        modes: &[Idle],
+        action: KeyAction::OpenConfirmQuit,
+        footer: None,
+        help: Some((Group::App, "quit")),
+    },
+    Binding {
+        keys: &[key('?')],
+        modes: ALWAYS,
+        action: KeyAction::OpenHelp,
+        footer: None,
+        help: Some((Group::App, "open this help")),
+    },
+];
+
+/// What `event` asks for in `mode`.
+pub fn action_for(mode: TransportMode, event: KeyEvent) -> KeyAction {
+    BINDINGS
+        .iter()
+        .find(|b| b.modes.contains(&mode) && b.keys.iter().any(|k| k.matches(event)))
+        .map_or(KeyAction::None, |b| b.action)
+}
+
+/// The bindings the footer lists in `mode`, in order.
+pub fn footer_bindings(mode: TransportMode) -> impl Iterator<Item = &'static Binding> {
+    BINDINGS
+        .iter()
+        .filter(move |b| b.footer.is_some() && b.modes.contains(&mode))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_key_means_two_things_in_one_mode() {
+        for mode in ALWAYS {
+            let in_mode: Vec<&Binding> =
+                BINDINGS.iter().filter(|b| b.modes.contains(mode)).collect();
+            for (i, a) in in_mode.iter().enumerate() {
+                for b in &in_mode[i + 1..] {
+                    for ka in a.keys {
+                        for kb in b.keys {
+                            assert!(
+                                !(ka.code == kb.code && ka.ctrl == kb.ctrl),
+                                "{} bound twice in {mode:?}",
+                                ka.label()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn labels_read_like_the_keyboard() {
+        assert_eq!(ctrl('n').label(), "^N");
+        assert_eq!(SPACE.label(), "Space");
+        assert_eq!(key('r').label(), "R");
+    }
+
+    #[test]
+    fn footer_follows_the_mode() {
+        let labels =
+            |mode| -> Vec<&str> { footer_bindings(mode).filter_map(|b| b.footer).collect() };
+        assert_eq!(
+            labels(Recording),
+            [
+                "take",
+                "mark",
+                "unmark",
+                "name take",
+                "takes",
+                "pause",
+                "stop"
+            ]
+        );
+        assert_eq!(labels(Paused)[5], "resume");
+        assert_eq!(
+            labels(Idle),
+            [
+                "record",
+                "new session",
+                "play",
+                "name take",
+                "takes",
+                "open"
+            ]
+        );
+    }
+}

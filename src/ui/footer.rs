@@ -2,8 +2,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use crate::app::App;
-use crate::availability::Kind;
-use crate::transport::TransportMode;
+use crate::ui::keymap;
 use crate::ui::view::View;
 use crate::ui::widgets::{key_hint, key_hint_when};
 
@@ -25,68 +24,23 @@ fn left(app: &App, view: &View) -> Line<'static> {
     if view.confirm_quit_active() {
         return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()), "Enter");
     }
-    let ok = |kind| app.check(kind).is_ok();
     let mut spans = Vec::new();
-    match app.transport.mode() {
-        TransportMode::Recording | TransportMode::Paused => {
-            let paused = app.transport.mode() == TransportMode::Paused;
-            spans.extend(key_hint_when(ok(Kind::Mark), "T", "take  ", Color::Cyan));
-            spans.extend(key_hint_when(
-                ok(Kind::Mark),
-                "Space",
-                "mark  ",
-                Color::Cyan,
-            ));
-            spans.extend(key_hint_when(
-                ok(Kind::Unmark),
-                "Backspace",
-                "unmark  ",
-                Color::Cyan,
-            ));
-            spans.extend(key_hint_when(
-                ok(Kind::NameTake),
-                "N",
-                "name take  ",
-                Color::Cyan,
-            ));
-            spans.extend(key_hint_when(ok(Kind::Takes), "L", "takes  ", Color::Cyan));
-            spans.extend(key_hint(
-                "P",
-                if paused { "resume  " } else { "pause  " },
-                Color::Cyan,
-            ));
-            spans.extend(key_hint("Esc", "stop", Color::Cyan));
+    for binding in keymap::footer_bindings(app.transport.mode()) {
+        let available = match binding.action.kind().map(|kind| app.check(kind)) {
+            Some(Err(why)) if why.hides() => continue,
+            Some(Err(_)) => false,
+            _ => true,
+        };
+        if !spans.is_empty() {
+            spans.push(Span::raw("  "));
         }
-        TransportMode::Idle => {
-            if app.session.has_recording() {
-                spans.extend(key_hint("^N", "new session  ", Color::Cyan));
-            } else {
-                spans.extend(key_hint_when(
-                    ok(Kind::Record),
-                    "R",
-                    "record  ",
-                    Color::Cyan,
-                ));
-            }
-            spans.extend(key_hint_when(
-                ok(Kind::Play),
-                "Space",
-                "play  ",
-                Color::Cyan,
-            ));
-            spans.extend(key_hint_when(
-                ok(Kind::NameTake),
-                "N",
-                "name take  ",
-                Color::Cyan,
-            ));
-            spans.extend(key_hint_when(ok(Kind::Takes), "L", "takes  ", Color::Cyan));
-            spans.extend(key_hint("^O", "open", Color::Cyan));
-        }
-        TransportMode::Playing => {
-            spans.extend(key_hint("Space", "stop  ", Color::Cyan));
-            spans.extend(key_hint("L", "takes", Color::Cyan));
-        }
+        let label = binding.footer.unwrap_or_default();
+        spans.extend(key_hint_when(
+            available,
+            &binding.keys[0].label(),
+            label,
+            Color::Cyan,
+        ));
     }
     Line::from(spans)
 }

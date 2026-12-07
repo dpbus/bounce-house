@@ -56,6 +56,18 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
+impl Unavailable {
+    /// Whether a key refused for this reason should leave the footer
+    /// rather than show greyed: it won't become available in this
+    /// session, or not until there's something to act on.
+    pub fn hides(self) -> bool {
+        matches!(
+            self,
+            Unavailable::AlreadyRecorded | Unavailable::NothingRecorded
+        )
+    }
+}
+
 /// The parts of the app's state the rules depend on.
 #[derive(Clone, Copy, Debug)]
 pub struct Facts {
@@ -105,6 +117,7 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::Play if !facts.recorded => Some(NothingRecorded),
         Kind::Play if !facts.output => Some(NoOutputDevice),
         Kind::NewSession | Kind::OpenSession if rolling => Some(NotWhileRecording),
+        Kind::NewSession if !facts.recorded => Some(NothingRecorded),
         Kind::EditSetup if rolling => Some(NotWhileRecording),
         Kind::EditSetup if facts.recorded => Some(AlreadyRecorded),
         Kind::SaveTemplate | Kind::Settings if rolling => Some(NotWhileRecording),

@@ -2,6 +2,7 @@ mod device_picker;
 mod footer;
 mod header;
 mod input;
+mod keymap;
 mod modals;
 mod panels;
 mod text_input;
