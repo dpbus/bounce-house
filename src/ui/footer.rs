@@ -71,7 +71,8 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 Color::Cyan,
             ));
             spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
-            spans.extend(key_hint_when(segments, "L", "takes", Color::Cyan));
+            spans.extend(key_hint_when(segments, "L", "takes  ", Color::Cyan));
+            spans.extend(key_hint("^O", "open", Color::Cyan));
         }
         TransportMode::Playing => {
             spans.extend(key_hint("Space", "stop  ", Color::Cyan));

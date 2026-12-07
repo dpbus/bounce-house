@@ -5,7 +5,7 @@ use crate::dispatch::{Action, fire};
 use crate::transport::TransportMode;
 use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
-    SettingsModal, TakesModal,
+    SessionPickerModal, SettingsModal, TakesModal,
 };
 use crate::ui::view::View;
 
@@ -35,6 +35,7 @@ enum KeyAction {
     MarkAndNameTake,
     NameLastSegment,
     OpenTakes,
+    OpenSessionPicker,
     DeleteLastMarker,
     TogglePause,
     OpenSaveTemplate,
@@ -89,6 +90,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char('l') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenLoadTemplate
             }
+            Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::OpenSessionPicker
+            }
             Char(',') => KeyAction::OpenSettings,
             Char('q') | Char('Q') | Esc => KeyAction::OpenConfirmQuit,
             Char('r') | Char('R') => KeyAction::StartRecording,
@@ -103,6 +107,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             _ => KeyAction::None,
         },
         TransportMode::Playing => match key.code {
+            Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::OpenSessionPicker
+            }
             Char(' ') | Esc => KeyAction::TogglePlayback,
             Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenTakes
@@ -135,6 +142,9 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             open_naming_for_last_segment(app, view);
         }
         KeyAction::NameLastSegment => open_naming_for_last_segment(app, view),
+        KeyAction::OpenSessionPicker => {
+            view.open_modal(ActiveModal::SessionPicker(SessionPickerModal::new(app)));
+        }
         KeyAction::OpenTakes => {
             let modal = TakesModal::new(app.session.timeline());
             view.open_modal(ActiveModal::Takes(modal));
@@ -218,6 +228,28 @@ mod tests {
             assert_eq!(
                 decide_with_state(mode, key(KeyCode::Char('l'))),
                 KeyAction::OpenTakes,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_o_opens_sessions_when_idle_or_playing() {
+        for mode in [TransportMode::Idle, TransportMode::Playing] {
+            assert_eq!(
+                decide_with_state(mode, ctrl(KeyCode::Char('o'))),
+                KeyAction::OpenSessionPicker,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_o_does_nothing_while_recording_or_paused() {
+        for mode in [TransportMode::Recording, TransportMode::Paused] {
+            assert_eq!(
+                decide_with_state(mode, ctrl(KeyCode::Char('o'))),
+                KeyAction::None,
                 "{mode:?}"
             );
         }

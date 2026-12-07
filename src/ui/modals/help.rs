@@ -58,6 +58,10 @@ fn body_lines() -> Vec<Line<'static>> {
     entry(&mut lines, "Esc", "stop");
     blank(&mut lines);
 
+    section(&mut lines, "Sessions");
+    entry(&mut lines, "Ctrl+O", "open a past session");
+    blank(&mut lines);
+
     section(&mut lines, "Templates");
     entry(&mut lines, "Ctrl+S", "save as template");
     entry(&mut lines, "Ctrl+L", "load template");

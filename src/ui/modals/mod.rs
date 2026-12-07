@@ -2,6 +2,7 @@ mod channel_picker;
 mod help;
 mod load_template;
 mod save_template;
+mod session_picker;
 mod settings;
 mod takes;
 
@@ -16,6 +17,7 @@ pub use channel_picker::ChannelPickerModal;
 pub use help::HelpModal;
 pub use load_template::LoadTemplateModal;
 pub use save_template::SaveTemplateModal;
+pub use session_picker::SessionPickerModal;
 pub use settings::SettingsModal;
 pub use takes::TakesModal;
 
@@ -29,6 +31,7 @@ pub enum ActiveModal {
     Settings(SettingsModal),
     Help(HelpModal),
     Takes(TakesModal),
+    SessionPicker(SessionPickerModal),
 }
 
 impl ActiveModal {
@@ -40,6 +43,7 @@ impl ActiveModal {
             ActiveModal::Settings(m) => m.handle_key(key, app, view),
             ActiveModal::Help(m) => m.handle_key(key, app, view),
             ActiveModal::Takes(m) => m.handle_key(key, app, view),
+            ActiveModal::SessionPicker(m) => m.handle_key(key, app, view),
         }
     }
 
@@ -51,6 +55,7 @@ impl ActiveModal {
             ActiveModal::Settings(m) => m.draw(frame, app),
             ActiveModal::Help(m) => m.draw(frame, app),
             ActiveModal::Takes(m) => m.draw(frame, app),
+            ActiveModal::SessionPicker(m) => m.draw(frame, app),
         }
     }
 }

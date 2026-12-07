@@ -44,6 +44,7 @@ cargo run --release
 |---|---|---|
 | Idle | `R` | Start recording |
 | Idle | `C` | Open channel picker |
+| Idle / Playing | `Ctrl+O` | Open a past session to review its takes |
 | Idle | `W` | Cycle waveform window (10s / 30s / 1m / 5m / 30m) |
 | Idle (post-stop) | `N` | Name or rename the last segment |
 | Idle / Recording / Paused / Playing | `L` | List takes: name, rename, merge, play |

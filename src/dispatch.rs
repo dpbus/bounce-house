@@ -40,13 +40,13 @@ pub enum Action {
 
 #[derive(Debug)]
 pub enum DispatchError {
-    App,
+    App(AppError),
     Io,
 }
 
 impl From<AppError> for DispatchError {
-    fn from(_: AppError) -> Self {
-        DispatchError::App
+    fn from(err: AppError) -> Self {
+        DispatchError::App(err)
     }
 }
 
