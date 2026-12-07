@@ -1,18 +1,39 @@
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use ratatui::prelude::*;
 use ratatui::symbols::Marker;
 use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
-use ratatui::widgets::{Block, Borders};
+use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::app::App;
 use crate::level_history::LevelSample;
+use crate::peak_map::{PeakMap, ReviewPeaks, ScanStatus};
 use crate::ui::widgets::{
     BAND_GREEN, BAND_GREEN_DIM, BAND_RED, BAND_RED_DIM, BAND_YELLOW, BAND_YELLOW_DIM,
-    band_thresholds, linear_to_db_fraction, take_color,
+    band_thresholds, dim_status, hmmss, linear_to_db_fraction, take_color,
 };
 
+/// One canvas column's loudness, and whether it was recorded audio.
+type Amp = Option<(f32, bool)>;
+/// Where a marker lands on the canvas, and the color of the take it
+/// bounds, if any.
+#[derive(Clone, Copy)]
+struct MarkerColumn {
+    col: usize,
+    color: Option<u8>,
+}
+
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
+    match &app.review_peaks {
+        Some(peaks) => draw_review(frame, area, app, peaks),
+        None => draw_live(frame, area, app),
+    }
+}
+
+/// The last few seconds to minutes of input, scrolling, for recording
+/// and level-checking.
+fn draw_live(frame: &mut Frame, area: Rect, app: &App) {
     let label = match app.mixer.level_history.window_secs() {
         s if s < 60 => format!("{}s", s),
         s if s < 3600 => format!("{} min", s / 60),
@@ -23,35 +44,19 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         Span::raw(" cycle "),
     ])
     .right_aligned();
-    let block = Block::default()
-        .title(format!(" Waveform — {} window ", label))
-        .title(hint)
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    if inner.width == 0 || inner.height < 4 {
+    let block = panel_block(format!(" Waveform — {} window ", label)).title(hint);
+    let Some(rows) = PanelRows::new(frame, area, block) else {
         return;
-    }
-
-    // Top and bottom rows reserved for marker glyphs; canvas in between.
-    let canvas_area = Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 2);
-    let top_marker_y = inner.y;
-    let bottom_marker_y = inner.bottom() - 1;
-
-    // Braille's 2 dot columns per cell give 2x horizontal resolution.
-    let cols = canvas_area.width as usize * 2;
-    let height = canvas_area.height as usize;
+    };
 
     let layout = WaveformLayout::new(
         app.mixer.level_history.window_secs(),
-        cols,
+        rows.canvas_cols(),
         app.mixer.input_device.sample_rate().0 as u64,
         app.mixer.input_device.sample_position(),
     );
     let amps = waveform_amps(app.mixer.level_history.samples(), &layout);
-    let marker_columns: Vec<(Option<u8>, usize)> = app
+    let markers: Vec<MarkerColumn> = app
         .session
         .timeline()
         .markers()
@@ -59,9 +64,104 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         .filter_map(|m| {
             let abs = app.transport.relative_to_absolute(m.sample)?;
             let col = layout.sample_to_column(abs)?;
-            Some((app.session.timeline().marker_color_index(m.sample), col))
+            let color = app.session.timeline().marker_color_index(m.sample);
+            Some(MarkerColumn { col, color })
         })
         .collect();
+    draw_amps(frame, rows.canvas, amps);
+    draw_markers(frame, &rows, &markers);
+}
+
+/// The whole finished recording squeezed into the panel, start to end.
+fn draw_review(frame: &mut Frame, area: Rect, app: &App, peaks: &ReviewPeaks) {
+    let peak_map = peaks.peak_map();
+    let end_sample = app
+        .session
+        .end_sample()
+        .unwrap_or_else(|| peak_map.covered_samples())
+        .max(1);
+    let secs = app.session.timeline().secs_at(end_sample);
+    let block = panel_block(review_title(peaks.status(), secs, peak_map, end_sample));
+    let Some(rows) = PanelRows::new(frame, area, block) else {
+        return;
+    };
+
+    if peaks.status() == ScanStatus::Failed {
+        frame.render_widget(
+            Paragraph::new(dim_status("Waveform unavailable: a track couldn't be read")).centered(),
+            rows.canvas,
+        );
+        return;
+    }
+
+    let layout = ReviewLayout::new(end_sample, rows.canvas_cols());
+    let amps = layout
+        .columns()
+        .map(|samples| peak_map.peak_between(samples).map(|amp| (amp, true)))
+        .collect();
+    let timeline = app.session.timeline();
+    let markers: Vec<MarkerColumn> = timeline
+        .markers()
+        .iter()
+        .map(|m| MarkerColumn {
+            col: layout.column(m.sample),
+            color: timeline.marker_color_index(m.sample),
+        })
+        .collect();
+    draw_amps(frame, rows.canvas, amps);
+    draw_markers(frame, &rows, &markers);
+}
+
+fn review_title(status: ScanStatus, secs: u64, peak_map: &PeakMap, end_sample: u64) -> String {
+    match status {
+        ScanStatus::Scanning => {
+            let percent = (peak_map.covered_samples() * 100 / end_sample).min(99);
+            format!(
+                " Whole recording — {} · building waveform {percent}% ",
+                hmmss(secs)
+            )
+        }
+        ScanStatus::Done | ScanStatus::Failed => {
+            format!(" Whole recording — {} ", hmmss(secs))
+        }
+    }
+}
+
+fn panel_block(title: String) -> Block<'static> {
+    Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::DarkGray))
+}
+
+/// The panel's inside: marker glyph rows above and below the canvas.
+struct PanelRows {
+    inner: Rect,
+    canvas: Rect,
+}
+
+impl PanelRows {
+    /// Draws `block` and splits its inside, or `None` if it's too small
+    /// to draw a waveform in.
+    fn new(frame: &mut Frame, area: Rect, block: Block) -> Option<Self> {
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        if inner.width == 0 || inner.height < 4 {
+            return None;
+        }
+        let canvas = Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 2);
+        Some(Self { inner, canvas })
+    }
+
+    /// Braille's 2 dot columns per cell give 2x horizontal resolution.
+    fn canvas_cols(&self) -> usize {
+        self.canvas.width as usize * 2
+    }
+}
+
+fn draw_amps(frame: &mut Frame, area: Rect, amps: Vec<Amp>) {
+    let cols = area.width as usize * 2;
+    let height = area.height as usize;
     let (warn, clip) = band_thresholds();
     let (warn, clip) = (warn as f64, clip as f64);
     // 1 braille pixel of vertical extent so the centerline stays visible
@@ -126,41 +226,67 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 }
             }
         });
-    frame.render_widget(canvas, canvas_area);
+    frame.render_widget(canvas, area);
+}
 
-    // For close marker clusters (within 1 canvas_col), prefer take-bound
-    // markers over unbound ones; otherwise keep the latest. Snap-invariant:
-    // relative canvas_col deltas are preserved across grid shifts.
-    let mut kept: Vec<(Option<u8>, usize)> = Vec::new();
-    let consider = |kept: &mut Vec<(Option<u8>, usize)>, m: (Option<u8>, usize)| {
-        if !kept.iter().any(|k| k.1.abs_diff(m.1) <= 1) {
+/// Draws marker glyphs in the rows above and below the canvas. Markers
+/// within one column of each other collapse into one: take-bound ones
+/// win, then the latest.
+fn draw_markers(frame: &mut Frame, rows: &PanelRows, markers: &[MarkerColumn]) {
+    let mut kept: Vec<MarkerColumn> = Vec::new();
+    let consider = |kept: &mut Vec<MarkerColumn>, m: MarkerColumn| {
+        if !kept.iter().any(|k| k.col.abs_diff(m.col) <= 1) {
             kept.push(m);
         }
     };
-    for &m in marker_columns.iter().rev() {
-        if m.0.is_some() {
+    for &m in markers.iter().rev() {
+        if m.color.is_some() {
             consider(&mut kept, m);
         }
     }
-    for &m in marker_columns.iter().rev() {
-        if m.0.is_none() {
+    for &m in markers.iter().rev() {
+        if m.color.is_none() {
             consider(&mut kept, m);
         }
     }
 
+    let inner = rows.inner;
     let buf = frame.buffer_mut();
-    for &(color_index, canvas_col) in &kept {
-        let term_col = inner.x + (canvas_col / 2) as u16;
+    for &MarkerColumn { col, color } in &kept {
+        let term_col = inner.x + (col / 2) as u16;
         if term_col >= inner.right() {
             continue;
         }
-        let glyph = if canvas_col % 2 == 0 { "▌" } else { "▐" };
-        let color = color_index
-            .map(|i| take_color(i as usize))
-            .unwrap_or(Color::DarkGray);
+        let glyph = if col % 2 == 0 { "▌" } else { "▐" };
+        let color = color.map_or(Color::DarkGray, |i| take_color(usize::from(i)));
         let style = Style::default().fg(color);
-        buf.set_string(term_col, top_marker_y, glyph, style);
-        buf.set_string(term_col, bottom_marker_y, glyph, style);
+        buf.set_string(term_col, inner.y, glyph, style);
+        buf.set_string(term_col, inner.bottom() - 1, glyph, style);
+    }
+}
+
+/// Spreads a whole recording, in recording-relative samples, evenly
+/// across the canvas columns.
+struct ReviewLayout {
+    cols: usize,
+    samples_per_col: u64,
+}
+
+impl ReviewLayout {
+    fn new(end_sample: u64, cols: usize) -> Self {
+        Self {
+            cols,
+            samples_per_col: end_sample.div_ceil(cols.max(1) as u64).max(1),
+        }
+    }
+
+    /// The samples each column covers, left to right.
+    fn columns(&self) -> impl Iterator<Item = Range<u64>> + '_ {
+        (0..self.cols as u64).map(|c| c * self.samples_per_col..(c + 1) * self.samples_per_col)
+    }
+
+    fn column(&self, sample: u64) -> usize {
+        ((sample / self.samples_per_col) as usize).min(self.cols.saturating_sub(1))
     }
 }
 
@@ -208,12 +334,9 @@ impl WaveformLayout {
 /// ones forward-fill from the previous value: each entry represents the
 /// span from its capture moment to the next entry's, so missing buckets
 /// inherit continuity rather than rendering as gaps.
-fn waveform_amps(
-    history: &VecDeque<LevelSample>,
-    layout: &WaveformLayout,
-) -> Vec<Option<(f32, bool)>> {
-    let mut buckets: Vec<Option<(f32, bool)>> = vec![None; layout.cols];
-    let mut last_off_left: Option<(f32, bool)> = None;
+fn waveform_amps(history: &VecDeque<LevelSample>, layout: &WaveformLayout) -> Vec<Amp> {
+    let mut buckets: Vec<Amp> = vec![None; layout.cols];
+    let mut last_off_left: Amp = None;
 
     for entry in history {
         match layout.sample_to_column(entry.sample) {
@@ -296,6 +419,45 @@ mod tests {
         let layout = layout_at(10, 100, 480_000);
         let leftmost = layout.leftmost_sample as u64;
         assert_eq!(layout.sample_to_column(leftmost), Some(0));
+    }
+
+    #[test]
+    fn review_layout_spreads_the_recording_across_all_columns() {
+        let layout = ReviewLayout::new(1_000, 10);
+        let columns: Vec<_> = layout.columns().collect();
+        assert_eq!(columns.len(), 10);
+        assert_eq!(columns[0], 0..100);
+        assert_eq!(columns[9], 900..1_000);
+    }
+
+    #[test]
+    fn review_layout_places_markers_by_frame() {
+        let layout = ReviewLayout::new(1_000, 10);
+        assert_eq!(layout.column(0), 0);
+        assert_eq!(layout.column(450), 4);
+        assert_eq!(layout.column(1_000), 9, "the end lands in the last column");
+    }
+
+    #[test]
+    fn review_layout_covers_the_end_when_it_doesnt_divide_evenly() {
+        let layout = ReviewLayout::new(1_005, 10);
+        assert!(layout.columns().last().unwrap().end >= 1_005);
+    }
+
+    #[test]
+    fn review_title_shows_progress_only_while_scanning() {
+        let mut builder = crate::peak_map::PeakMapBuilder::new(crate::units::SampleRate(100));
+        for _ in 0..50 {
+            builder.push(0.5);
+        }
+        let half_done = builder.peak_map();
+        let scanning = review_title(ScanStatus::Scanning, 3725, half_done, 100);
+        assert_eq!(
+            scanning,
+            " Whole recording — 1:02:05 · building waveform 50% "
+        );
+        let done = review_title(ScanStatus::Done, 3725, half_done, 100);
+        assert_eq!(done, " Whole recording — 1:02:05 ");
     }
 
     #[test]

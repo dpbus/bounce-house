@@ -11,7 +11,7 @@ use crate::dispatch::{Action, DispatchError, dispatch};
 use crate::session::{self, Session};
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
-use crate::ui::widgets::{dim_status, key_hint, modal, session_date_label};
+use crate::ui::widgets::{dim_status, hmmss, key_hint, modal, session_date_label};
 
 const WHEN_WIDTH: usize = 20;
 const LENGTH_WIDTH: usize = 9;
@@ -157,16 +157,6 @@ impl From<&Session> for SessionEntry {
     }
 }
 
-/// "1:52:10" past an hour, "52:10" under.
-fn hmmss(secs: u64) -> String {
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 fn error_message(err: &DispatchError) -> &'static str {
     match err {
         DispatchError::App(AppError::BouncesInFlight) => {
@@ -210,13 +200,6 @@ fn entry_line(entry: &SessionEntry, focused: bool, is_open: bool) -> Line<'stati
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hmmss_adds_hours_only_when_needed() {
-        assert_eq!(hmmss(59), "0:59");
-        assert_eq!(hmmss(52 * 60 + 10), "52:10");
-        assert_eq!(hmmss(3600 + 52 * 60 + 10), "1:52:10");
-    }
 
     #[test]
     fn error_message_explains_bounces_in_flight() {

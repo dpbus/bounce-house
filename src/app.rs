@@ -55,6 +55,11 @@ impl App {
         }
     }
 
+    /// A finished recording is on screen: after Stop, or opened from disk.
+    pub fn is_reviewing(&self) -> bool {
+        self.review_peaks.is_some()
+    }
+
     pub fn recording_duration_secs(&self) -> Option<u64> {
         let sr = (self.session.sample_rate().0 as u64).max(1);
         let samples = self

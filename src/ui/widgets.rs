@@ -409,6 +409,16 @@ pub fn mmss(secs: u64) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
+/// "1:52:10" past an hour, "52:10" under.
+pub fn hmmss(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 pub fn truncate_with_ellipsis(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
@@ -496,6 +506,13 @@ pub fn linear_to_db_fraction(level: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hmmss_adds_hours_only_when_needed() {
+        assert_eq!(hmmss(59), "0:59");
+        assert_eq!(hmmss(52 * 60 + 10), "52:10");
+        assert_eq!(hmmss(3600 + 52 * 60 + 10), "1:52:10");
+    }
 
     #[test]
     fn mmss_formats_minutes_and_seconds() {

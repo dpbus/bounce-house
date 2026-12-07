@@ -22,7 +22,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
 }
 
 fn status_line(app: &App, view: &View) -> Line<'static> {
-    let mut spans = session_duration_spans(view);
+    let mut spans = session_duration_spans(app, view);
     if app.session.has_recording() {
         spans.extend(separator());
         if app.session.is_reopened() {
@@ -42,8 +42,14 @@ fn separator() -> Vec<Span<'static>> {
     vec![Span::styled("  •  ", Style::default().fg(Color::DarkGray))]
 }
 
-fn session_duration_spans(view: &View) -> Vec<Span<'static>> {
-    let secs = (Local::now() - view.started_at).num_seconds().max(0) as u64;
+/// Time since the app started while live; once a recording is finished
+/// it's that recording's length instead, so it stops counting.
+fn session_duration_spans(app: &App, view: &View) -> Vec<Span<'static>> {
+    let secs = if app.is_reviewing() {
+        app.recording_duration_secs().unwrap_or(0)
+    } else {
+        (Local::now() - view.started_at).num_seconds().max(0) as u64
+    };
     vec![
         Span::styled("Session ", Style::default().fg(Color::DarkGray)),
         Span::raw(format!(
