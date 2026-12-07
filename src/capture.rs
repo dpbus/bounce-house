@@ -3,14 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::audio::{ChannelOutput, ConsumerControl, DiskWriter, Durable, InputDevice};
+use crate::availability::Unavailable;
 use crate::channel::Channel;
 use crate::peak_map::PeakMap;
 use crate::session::Session;
-
-#[derive(Debug)]
-pub enum CaptureError {
-    NothingArmed,
-}
 
 pub struct Capture {
     start_sample: u64,
@@ -26,10 +22,10 @@ impl Capture {
         input_device: &InputDevice,
         session: &mut Session,
         armed_channels: &[Channel],
-    ) -> Result<Self, CaptureError> {
+    ) -> Result<Self, Unavailable> {
         let recorded = session
             .start_recording(armed_channels)
-            .ok_or(CaptureError::NothingArmed)?;
+            .ok_or(Unavailable::NothingArmed)?;
 
         let outputs: Vec<ChannelOutput> = recorded
             .iter()

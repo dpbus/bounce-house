@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io;
 use std::path::Path;
 
@@ -6,6 +7,7 @@ use chrono::{DateTime, Local};
 use uuid::Uuid;
 
 use crate::audio::{DeviceFault, DeviceInfo};
+use crate::availability::{Kind, Unavailable};
 use crate::bounce::{BounceEvent, BounceJob, BouncePool};
 use crate::mixer::Mixer;
 use crate::peak_map::ReviewPeaks;
@@ -14,7 +16,7 @@ use crate::session::Session;
 use crate::settings::Settings;
 use crate::template::{self, Template};
 use crate::timeline::{MergeDirection, Take};
-use crate::transport::{RecordingError, Transport};
+use crate::transport::Transport;
 
 pub struct App {
     pub settings: Settings,
@@ -40,19 +42,33 @@ pub struct Review {
 
 #[derive(Debug)]
 pub enum AppError {
-    NothingArmed,
-    NotIdle,
-    /// Stop is final: recording again needs a new session (Ctrl+N).
-    AlreadyRecorded,
+    /// Not possible right now; `App::check` says the same beforehand.
+    Unavailable(Unavailable),
     SessionUnreadable(io::Error),
+    Io(io::Error),
 }
 
-impl From<RecordingError> for AppError {
-    fn from(err: RecordingError) -> Self {
-        match err {
-            RecordingError::NotIdle => AppError::NotIdle,
-            RecordingError::NothingArmed => AppError::NothingArmed,
+impl fmt::Display for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AppError::Unavailable(why) => why.fmt(f),
+            AppError::SessionUnreadable(err) => write!(f, "couldn't read session: {err}"),
+            AppError::Io(err) => err.fmt(f),
         }
+    }
+}
+
+impl std::error::Error for AppError {}
+
+impl From<Unavailable> for AppError {
+    fn from(why: Unavailable) -> Self {
+        AppError::Unavailable(why)
+    }
+}
+
+impl From<io::Error> for AppError {
+    fn from(err: io::Error) -> Self {
+        AppError::Io(err)
     }
 }
 
@@ -153,9 +169,7 @@ impl App {
     }
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {
-        if self.session.has_recording() {
-            return Err(AppError::AlreadyRecorded);
-        }
+        self.check(Kind::Record)?;
         self.transport
             .start_recording(&mut self.session, &self.mixer)?;
         Ok(())
@@ -165,9 +179,7 @@ impl App {
     /// review. Refused while recording. Bounces the opened session never
     /// finished are restarted.
     pub fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
-        if self.transport.is_recording() {
-            return Err(AppError::NotIdle);
-        }
+        self.check(Kind::OpenSession)?;
         if dir == self.session.dir() {
             return Ok(());
         }
@@ -195,9 +207,7 @@ impl App {
     /// Starts a fresh session to record into; a no-op if the current
     /// one hasn't recorded yet.
     pub fn new_session(&mut self) -> Result<(), AppError> {
-        if self.transport.is_recording() {
-            return Err(AppError::NotIdle);
-        }
+        self.check(Kind::NewSession)?;
         if !self.session.has_recording() {
             return Ok(());
         }

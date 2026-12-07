@@ -34,6 +34,7 @@ pub enum Unavailable {
     NoSegments,
     NoMarkerToRemove,
     NothingRecorded,
+    NoOutputDevice,
 }
 
 impl fmt::Display for Unavailable {
@@ -48,9 +49,12 @@ impl fmt::Display for Unavailable {
             Unavailable::NoSegments => "no segments yet: Space to mark",
             Unavailable::NoMarkerToRemove => "no marker to remove",
             Unavailable::NothingRecorded => "nothing recorded yet",
+            Unavailable::NoOutputDevice => "no output device",
         })
     }
 }
+
+impl std::error::Error for Unavailable {}
 
 /// The parts of the app's state the rules depend on.
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +64,7 @@ pub struct Facts {
     pub armed: bool,
     pub segments: bool,
     pub unbound_marker: bool,
+    pub output: bool,
 }
 
 impl App {
@@ -74,6 +79,7 @@ impl App {
             armed: self.mixer.armed_channels().next().is_some(),
             segments: self.session.timeline().last_segment().is_some(),
             unbound_marker: self.has_unbound_marker(),
+            output: self.mixer.output_device.is_some(),
         }
     }
 }
@@ -97,6 +103,7 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::NameTake | Kind::Takes if !facts.segments => Some(NoSegments),
         Kind::Play if rolling => Some(NotWhileRecording),
         Kind::Play if !facts.recorded => Some(NothingRecorded),
+        Kind::Play if !facts.output => Some(NoOutputDevice),
         Kind::NewSession | Kind::OpenSession if rolling => Some(NotWhileRecording),
         Kind::EditSetup if rolling => Some(NotWhileRecording),
         Kind::EditSetup if facts.recorded => Some(AlreadyRecorded),
@@ -118,6 +125,7 @@ mod tests {
             armed: true,
             segments: false,
             unbound_marker: false,
+            output: true,
         }
     }
 
@@ -224,6 +232,14 @@ mod tests {
         assert_eq!(
             check(Kind::Play, recording()),
             Err(Unavailable::NotWhileRecording)
+        );
+        let no_output = Facts {
+            output: false,
+            ..reviewing()
+        };
+        assert_eq!(
+            check(Kind::Play, no_output),
+            Err(Unavailable::NoOutputDevice)
         );
     }
 }

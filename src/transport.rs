@@ -1,6 +1,7 @@
 use std::ops::Range;
 
-use crate::capture::{Capture, CaptureError};
+use crate::availability::Unavailable;
+use crate::capture::Capture;
 use crate::mixer::Mixer;
 use crate::peak_map::PeakMap;
 use crate::playback::Playback;
@@ -22,27 +23,6 @@ pub enum TransportMode {
     Recording,
     Paused,
     Playing,
-}
-
-#[derive(Debug)]
-pub enum RecordingError {
-    NotIdle,
-    NothingArmed,
-}
-
-impl From<CaptureError> for RecordingError {
-    fn from(e: CaptureError) -> Self {
-        match e {
-            CaptureError::NothingArmed => RecordingError::NothingArmed,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum PlaybackError {
-    NotIdle,
-    NoRecording,
-    NoOutput,
 }
 
 impl Transport {
@@ -106,10 +86,8 @@ impl Transport {
         &mut self,
         session: &mut Session,
         mixer: &Mixer,
-    ) -> Result<(), RecordingError> {
-        if !self.is_idle() {
-            return Err(RecordingError::NotIdle);
-        }
+    ) -> Result<(), Unavailable> {
+        self.ensure_idle()?;
         let armed: Vec<_> = mixer.armed_channels().cloned().collect();
         let capture = Capture::start(&mixer.input_device, session, &armed)?;
         self.state = TransportState::Recording(capture);
@@ -139,18 +117,24 @@ impl Transport {
         session: &Session,
         mixer: &Mixer,
         range: Range<u64>,
-    ) -> Result<(), PlaybackError> {
-        if !self.is_idle() {
-            return Err(PlaybackError::NotIdle);
-        }
+    ) -> Result<(), Unavailable> {
+        self.ensure_idle()?;
         if !session.has_recording() {
-            return Err(PlaybackError::NoRecording);
+            return Err(Unavailable::NothingRecorded);
         }
         let Some(output_device) = &mixer.output_device else {
-            return Err(PlaybackError::NoOutput);
+            return Err(Unavailable::NoOutputDevice);
         };
         self.state = TransportState::Playing(Playback::start(output_device, session, range));
         Ok(())
+    }
+
+    fn ensure_idle(&self) -> Result<(), Unavailable> {
+        match self.mode() {
+            TransportMode::Idle => Ok(()),
+            TransportMode::Playing => Err(Unavailable::NotWhilePlaying),
+            TransportMode::Recording | TransportMode::Paused => Err(Unavailable::NotWhileRecording),
+        }
     }
 
     pub fn stop_playback(&mut self) {

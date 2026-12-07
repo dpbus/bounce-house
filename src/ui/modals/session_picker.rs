@@ -7,7 +7,8 @@ use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use crate::app::{App, AppError};
-use crate::dispatch::{Action, DispatchError, dispatch};
+use crate::availability::Unavailable;
+use crate::dispatch::{Action, dispatch};
 use crate::session::{self, Session};
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
@@ -157,20 +158,14 @@ impl From<&Session> for SessionEntry {
     }
 }
 
-fn error_message(err: &DispatchError) -> &'static str {
+fn error_message(err: &AppError) -> &'static str {
     match err {
-        DispatchError::App(AppError::NotIdle) => "Stop recording first",
-        DispatchError::App(AppError::SessionUnreadable(e))
-            if e.kind() == io::ErrorKind::InvalidData =>
-        {
+        AppError::Unavailable(Unavailable::NotWhileRecording) => "Stop recording first",
+        AppError::Unavailable(_) => "Couldn't open that session",
+        AppError::SessionUnreadable(e) if e.kind() == io::ErrorKind::InvalidData => {
             "That session's file is damaged"
         }
-        DispatchError::App(AppError::SessionUnreadable(_)) | DispatchError::Io => {
-            "Couldn't read that session"
-        }
-        DispatchError::App(AppError::NothingArmed | AppError::AlreadyRecorded) => {
-            "Couldn't open that session"
-        }
+        AppError::SessionUnreadable(_) | AppError::Io(_) => "Couldn't read that session",
     }
 }
 
@@ -202,18 +197,15 @@ mod tests {
 
     #[test]
     fn error_message_explains_why_it_cant_open() {
-        let err = DispatchError::App(AppError::NotIdle);
+        let err = AppError::Unavailable(Unavailable::NotWhileRecording);
         assert_eq!(error_message(&err), "Stop recording first");
-        assert_eq!(
-            error_message(&DispatchError::Io),
-            "Couldn't read that session"
-        );
+        let io_err = AppError::Io(io::ErrorKind::PermissionDenied.into());
+        assert_eq!(error_message(&io_err), "Couldn't read that session");
     }
 
     #[test]
     fn error_message_tells_damaged_from_missing() {
-        let unreadable =
-            |kind: io::ErrorKind| DispatchError::App(AppError::SessionUnreadable(kind.into()));
+        let unreadable = |kind: io::ErrorKind| AppError::SessionUnreadable(kind.into());
         assert_eq!(
             error_message(&unreadable(io::ErrorKind::InvalidData)),
             "That session's file is damaged"

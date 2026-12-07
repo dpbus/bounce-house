@@ -1,4 +1,3 @@
-use std::io;
 use std::path::PathBuf;
 
 use uuid::Uuid;
@@ -39,25 +38,7 @@ pub enum Action {
     CycleWaveformWindow,
 }
 
-#[derive(Debug)]
-pub enum DispatchError {
-    App(AppError),
-    Io,
-}
-
-impl From<AppError> for DispatchError {
-    fn from(err: AppError) -> Self {
-        DispatchError::App(err)
-    }
-}
-
-impl From<io::Error> for DispatchError {
-    fn from(_: io::Error) -> Self {
-        DispatchError::Io
-    }
-}
-
-pub fn dispatch(action: Action, app: &mut App) -> Result<(), DispatchError> {
+pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
     match action {
         Action::StartRecording => app.start_recording()?,
         Action::StopRecording => app.stop_recording(),
