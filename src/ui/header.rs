@@ -71,6 +71,12 @@ fn flash_line(view: &View) -> Option<Line<'static>> {
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
         ));
     }
+    if let Some(why) = view.recent_refusal() {
+        return Some(Line::styled(
+            format!(" {why} "),
+            Style::default().fg(Color::Yellow),
+        ));
+    }
     if let Some(name) = view.recent_template_save() {
         return Some(flash_text("saved", name));
     }

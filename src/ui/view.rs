@@ -5,6 +5,7 @@ use ratatui::widgets::{Block, Borders, Padding};
 
 use crate::app::App;
 use crate::audio::DeviceFault;
+use crate::availability::Unavailable;
 use crate::dispatch::{Action, fire};
 use crate::transport::TransportMode;
 use crate::ui::ChannelStrips;
@@ -21,6 +22,7 @@ const GAP: u16 = 1;
 const TIMELINE_WIDTH: u16 = 32;
 const TEMPLATE_FEEDBACK_SECS: i64 = 3;
 const DEVICE_FAULT_SECS: i64 = 10;
+const REFUSAL_SECS: i64 = 3;
 
 /// The view layer's persistent state. App owns domain state; View owns
 /// what the user sees and the modal lifecycle. Together they're passed
@@ -32,6 +34,7 @@ pub struct View {
     last_template_save: Option<Flash<String>>,
     last_template_load: Option<Flash<String>>,
     last_device_fault: Option<Flash<DeviceFault>>,
+    last_refusal: Option<Flash<Unavailable>>,
     pub channel_strips: ChannelStrips,
     pub total_ticks: u64,
 }
@@ -67,6 +70,7 @@ impl View {
             last_template_save: None,
             last_template_load: None,
             last_device_fault: None,
+            last_refusal: None,
             channel_strips: ChannelStrips::new(),
             total_ticks: 0,
         }
@@ -112,6 +116,17 @@ impl View {
         self.last_device_fault
             .as_ref()
             .and_then(|f| f.fresh_within(DEVICE_FAULT_SECS))
+    }
+
+    pub fn flash_refusal(&mut self, why: Unavailable) {
+        self.last_refusal = Some(Flash::now(why));
+    }
+
+    pub fn recent_refusal(&self) -> Option<Unavailable> {
+        self.last_refusal
+            .as_ref()
+            .and_then(|f| f.fresh_within(REFUSAL_SECS))
+            .copied()
     }
 
     pub fn recent_template_save(&self) -> Option<&str> {

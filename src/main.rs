@@ -1,5 +1,6 @@
 mod app;
 mod audio;
+mod availability;
 mod bounce;
 mod capture;
 mod channel;

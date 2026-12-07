@@ -2,6 +2,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use crate::app::App;
+use crate::availability::Kind;
 use crate::transport::TransportMode;
 use crate::ui::view::View;
 use crate::ui::widgets::{key_hint, key_hint_when};
@@ -24,37 +25,36 @@ fn left(app: &App, view: &View) -> Line<'static> {
     if view.confirm_quit_active() {
         return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()));
     }
+    let ok = |kind| app.check(kind).is_ok();
     let mut spans = Vec::new();
-    let segments = has_segments(app);
     match app.transport.mode() {
-        TransportMode::Recording => {
-            let last_unbound = app.has_unbound_marker();
-            spans.extend(key_hint("T", "take  ", Color::Cyan));
-            spans.extend(key_hint("Space", "mark  ", Color::Cyan));
+        TransportMode::Recording | TransportMode::Paused => {
+            let paused = app.transport.mode() == TransportMode::Paused;
+            spans.extend(key_hint_when(ok(Kind::Mark), "T", "take  ", Color::Cyan));
             spans.extend(key_hint_when(
-                last_unbound,
+                ok(Kind::Mark),
+                "Space",
+                "mark  ",
+                Color::Cyan,
+            ));
+            spans.extend(key_hint_when(
+                ok(Kind::Unmark),
                 "Backspace",
                 "unmark  ",
                 Color::Cyan,
             ));
-            spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
-            spans.extend(key_hint_when(segments, "L", "takes  ", Color::Cyan));
-            spans.extend(key_hint("P", "pause  ", Color::Cyan));
-            spans.extend(key_hint("Esc", "stop", Color::Cyan));
-        }
-        TransportMode::Paused => {
-            let last_unbound = app.has_unbound_marker();
-            spans.extend(key_hint_when(false, "T", "take  ", Color::Cyan));
-            spans.extend(key_hint_when(false, "Space", "mark  ", Color::Cyan));
             spans.extend(key_hint_when(
-                last_unbound,
-                "Backspace",
-                "unmark  ",
+                ok(Kind::NameTake),
+                "N",
+                "name take  ",
                 Color::Cyan,
             ));
-            spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
-            spans.extend(key_hint_when(segments, "L", "takes  ", Color::Cyan));
-            spans.extend(key_hint("P", "resume  ", Color::Cyan));
+            spans.extend(key_hint_when(ok(Kind::Takes), "L", "takes  ", Color::Cyan));
+            spans.extend(key_hint(
+                "P",
+                if paused { "resume  " } else { "pause  " },
+                Color::Cyan,
+            ));
             spans.extend(key_hint("Esc", "stop", Color::Cyan));
         }
         TransportMode::Idle => {
@@ -62,20 +62,25 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 spans.extend(key_hint("^N", "new session  ", Color::Cyan));
             } else {
                 spans.extend(key_hint_when(
-                    app.mixer.armed_channels().next().is_some(),
+                    ok(Kind::Record),
                     "R",
                     "record  ",
                     Color::Cyan,
                 ));
             }
             spans.extend(key_hint_when(
-                app.session.has_recording(),
+                ok(Kind::Play),
                 "Space",
                 "play  ",
                 Color::Cyan,
             ));
-            spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
-            spans.extend(key_hint_when(segments, "L", "takes  ", Color::Cyan));
+            spans.extend(key_hint_when(
+                ok(Kind::NameTake),
+                "N",
+                "name take  ",
+                Color::Cyan,
+            ));
+            spans.extend(key_hint_when(ok(Kind::Takes), "L", "takes  ", Color::Cyan));
             spans.extend(key_hint("^O", "open", Color::Cyan));
         }
         TransportMode::Playing => {
@@ -84,10 +89,6 @@ fn left(app: &App, view: &View) -> Line<'static> {
         }
     }
     Line::from(spans)
-}
-
-fn has_segments(app: &App) -> bool {
-    app.session.timeline().last_segment().is_some()
 }
 
 fn right(app: &App, view: &View) -> Line<'static> {

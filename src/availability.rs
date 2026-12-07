@@ -1,0 +1,229 @@
+use std::fmt;
+
+use crate::app::App;
+use crate::transport::TransportMode;
+
+/// Something the user can ask for, without its details, so whether it's
+/// available right now can be asked before choosing a segment or a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Record,
+    Stop,
+    Pause,
+    Mark,
+    Unmark,
+    NameTake,
+    Takes,
+    Play,
+    NewSession,
+    OpenSession,
+    EditSetup,
+    SaveTemplate,
+    Settings,
+}
+
+/// Why a `Kind` can't happen right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unavailable {
+    NotWhileRecording,
+    NotWhilePlaying,
+    NotRecording,
+    Paused,
+    AlreadyRecorded,
+    NothingArmed,
+    NoSegments,
+    NoMarkerToRemove,
+    NothingRecorded,
+}
+
+impl fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Unavailable::NotWhileRecording => "not while recording",
+            Unavailable::NotWhilePlaying => "stop playback first",
+            Unavailable::NotRecording => "not recording",
+            Unavailable::Paused => "paused: P to resume",
+            Unavailable::AlreadyRecorded => "recorded: ^N for a new session",
+            Unavailable::NothingArmed => "no channels armed: C to arm",
+            Unavailable::NoSegments => "no segments yet: Space to mark",
+            Unavailable::NoMarkerToRemove => "no marker to remove",
+            Unavailable::NothingRecorded => "nothing recorded yet",
+        })
+    }
+}
+
+/// The parts of the app's state the rules depend on.
+#[derive(Clone, Copy, Debug)]
+pub struct Facts {
+    pub mode: TransportMode,
+    pub recorded: bool,
+    pub armed: bool,
+    pub segments: bool,
+    pub unbound_marker: bool,
+}
+
+impl App {
+    pub fn check(&self, kind: Kind) -> Result<(), Unavailable> {
+        check(kind, self.facts())
+    }
+
+    fn facts(&self) -> Facts {
+        Facts {
+            mode: self.transport.mode(),
+            recorded: self.session.has_recording(),
+            armed: self.mixer.armed_channels().next().is_some(),
+            segments: self.session.timeline().last_segment().is_some(),
+            unbound_marker: self.has_unbound_marker(),
+        }
+    }
+}
+
+/// The one place that says what can happen when.
+pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
+    use Unavailable::*;
+    let playing = facts.mode == TransportMode::Playing;
+    let paused = facts.mode == TransportMode::Paused;
+    let rolling = paused || facts.mode == TransportMode::Recording;
+    let refusal = match kind {
+        Kind::Record if rolling => Some(NotWhileRecording),
+        Kind::Record if playing => Some(NotWhilePlaying),
+        Kind::Record if facts.recorded => Some(AlreadyRecorded),
+        Kind::Record if !facts.armed => Some(NothingArmed),
+        Kind::Stop | Kind::Pause if !rolling => Some(NotRecording),
+        Kind::Mark if paused => Some(Paused),
+        Kind::Mark if !rolling => Some(NotRecording),
+        Kind::Unmark if !rolling => Some(NotRecording),
+        Kind::Unmark if !facts.unbound_marker => Some(NoMarkerToRemove),
+        Kind::NameTake | Kind::Takes if !facts.segments => Some(NoSegments),
+        Kind::Play if rolling => Some(NotWhileRecording),
+        Kind::Play if !facts.recorded => Some(NothingRecorded),
+        Kind::NewSession | Kind::OpenSession if rolling => Some(NotWhileRecording),
+        Kind::EditSetup if rolling => Some(NotWhileRecording),
+        Kind::EditSetup if facts.recorded => Some(AlreadyRecorded),
+        Kind::SaveTemplate | Kind::Settings if rolling => Some(NotWhileRecording),
+        Kind::SaveTemplate | Kind::Settings if playing => Some(NotWhilePlaying),
+        _ => None,
+    };
+    refusal.map_or(Ok(()), Err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready_to_record() -> Facts {
+        Facts {
+            mode: TransportMode::Idle,
+            recorded: false,
+            armed: true,
+            segments: false,
+            unbound_marker: false,
+        }
+    }
+
+    fn recording() -> Facts {
+        Facts {
+            mode: TransportMode::Recording,
+            ..ready_to_record()
+        }
+    }
+
+    fn reviewing() -> Facts {
+        Facts {
+            recorded: true,
+            segments: true,
+            ..ready_to_record()
+        }
+    }
+
+    #[test]
+    fn record_needs_an_armed_channel_and_a_fresh_session() {
+        assert_eq!(check(Kind::Record, ready_to_record()), Ok(()));
+        let unarmed = Facts {
+            armed: false,
+            ..ready_to_record()
+        };
+        assert_eq!(check(Kind::Record, unarmed), Err(Unavailable::NothingArmed));
+        assert_eq!(
+            check(Kind::Record, reviewing()),
+            Err(Unavailable::AlreadyRecorded)
+        );
+    }
+
+    #[test]
+    fn stop_and_pause_need_a_recording_in_progress() {
+        for kind in [Kind::Stop, Kind::Pause] {
+            assert_eq!(check(kind, recording()), Ok(()));
+            assert_eq!(check(kind, reviewing()), Err(Unavailable::NotRecording));
+        }
+    }
+
+    #[test]
+    fn marks_wait_while_paused() {
+        let paused = Facts {
+            mode: TransportMode::Paused,
+            ..recording()
+        };
+        assert_eq!(check(Kind::Mark, recording()), Ok(()));
+        assert_eq!(check(Kind::Mark, paused), Err(Unavailable::Paused));
+    }
+
+    #[test]
+    fn unmark_needs_a_marker_without_a_take() {
+        assert_eq!(
+            check(Kind::Unmark, recording()),
+            Err(Unavailable::NoMarkerToRemove)
+        );
+        let marked = Facts {
+            unbound_marker: true,
+            ..recording()
+        };
+        assert_eq!(check(Kind::Unmark, marked), Ok(()));
+    }
+
+    #[test]
+    fn takes_need_a_segment() {
+        assert_eq!(
+            check(Kind::Takes, recording()),
+            Err(Unavailable::NoSegments)
+        );
+        assert_eq!(check(Kind::Takes, reviewing()), Ok(()));
+    }
+
+    #[test]
+    fn setup_is_fixed_once_recorded() {
+        assert_eq!(check(Kind::EditSetup, ready_to_record()), Ok(()));
+        assert_eq!(
+            check(Kind::EditSetup, reviewing()),
+            Err(Unavailable::AlreadyRecorded)
+        );
+        assert_eq!(
+            check(Kind::EditSetup, recording()),
+            Err(Unavailable::NotWhileRecording)
+        );
+    }
+
+    #[test]
+    fn sessions_change_only_when_not_recording() {
+        for kind in [Kind::NewSession, Kind::OpenSession] {
+            assert_eq!(check(kind, reviewing()), Ok(()));
+            assert_eq!(
+                check(kind, recording()),
+                Err(Unavailable::NotWhileRecording)
+            );
+        }
+    }
+
+    #[test]
+    fn play_needs_a_finished_recording() {
+        assert_eq!(check(Kind::Play, reviewing()), Ok(()));
+        assert_eq!(
+            check(Kind::Play, ready_to_record()),
+            Err(Unavailable::NothingRecorded)
+        );
+        assert_eq!(
+            check(Kind::Play, recording()),
+            Err(Unavailable::NotWhileRecording)
+        );
+    }
+}

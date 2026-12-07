@@ -1,6 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::App;
+use crate::availability::Kind;
 use crate::dispatch::{Action, fire};
 use crate::transport::TransportMode;
 use crate::ui::modals::{
@@ -16,7 +17,11 @@ pub enum Outcome {
 }
 
 pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
-    apply(app, view, decide(app, key));
+    let action = decide_with_state(app.transport.mode(), key);
+    match action.kind().map(|kind| app.check(kind)) {
+        Some(Err(why)) => view.flash_refusal(why),
+        _ => apply(app, view, action),
+    }
     Outcome::Continue
 }
 
@@ -48,21 +53,31 @@ enum KeyAction {
     ScrollStripsRight,
 }
 
-fn decide(app: &App, key: KeyEvent) -> KeyAction {
-    gate_recorded_session(
-        decide_with_state(app.transport.mode(), key),
-        app.session.has_recording(),
-    )
-}
-
-/// Once a session holds a recording, R and the channel picker do
-/// nothing (Stop is final).
-fn gate_recorded_session(action: KeyAction, has_recording: bool) -> KeyAction {
-    match action {
-        KeyAction::StartRecording | KeyAction::OpenChannelPicker if has_recording => {
+impl KeyAction {
+    /// What `App::check` must allow first; `None` for keys that are
+    /// always available.
+    fn kind(self) -> Option<Kind> {
+        Some(match self {
+            KeyAction::StartRecording => Kind::Record,
+            KeyAction::OpenConfirmStop => Kind::Stop,
+            KeyAction::TogglePause => Kind::Pause,
+            KeyAction::DropMarker | KeyAction::MarkAndNameTake => Kind::Mark,
+            KeyAction::DeleteLastMarker => Kind::Unmark,
+            KeyAction::NameLastSegment => Kind::NameTake,
+            KeyAction::OpenTakes => Kind::Takes,
+            KeyAction::TogglePlayback => Kind::Play,
+            KeyAction::NewSession => Kind::NewSession,
+            KeyAction::OpenSessionPicker => Kind::OpenSession,
+            KeyAction::OpenChannelPicker | KeyAction::OpenLoadTemplate => Kind::EditSetup,
+            KeyAction::OpenSaveTemplate => Kind::SaveTemplate,
+            KeyAction::OpenSettings => Kind::Settings,
             KeyAction::None
-        }
-        action => action,
+            | KeyAction::OpenConfirmQuit
+            | KeyAction::CycleWaveformWindow
+            | KeyAction::OpenHelp
+            | KeyAction::ScrollStripsLeft
+            | KeyAction::ScrollStripsRight => return None,
+        })
     }
 }
 
@@ -268,15 +283,10 @@ mod tests {
     }
 
     #[test]
-    fn r_and_channel_picker_are_ignored_once_the_session_has_a_recording() {
-        for action in [KeyAction::StartRecording, KeyAction::OpenChannelPicker] {
-            assert_eq!(gate_recorded_session(action, true), KeyAction::None);
-            assert_eq!(gate_recorded_session(action, false), action);
-        }
-        assert_eq!(
-            gate_recorded_session(KeyAction::OpenTakes, true),
-            KeyAction::OpenTakes
-        );
+    fn r_and_channel_picker_are_checked_as_record_and_setup() {
+        assert_eq!(KeyAction::StartRecording.kind(), Some(Kind::Record));
+        assert_eq!(KeyAction::OpenChannelPicker.kind(), Some(Kind::EditSetup));
+        assert_eq!(KeyAction::OpenHelp.kind(), None);
     }
 
     #[test]
