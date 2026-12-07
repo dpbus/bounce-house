@@ -23,7 +23,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
 
 fn status_line(app: &App) -> Line<'static> {
     let mut spans = session_duration_spans(app);
-    if app.session.has_recording() {
+    if let Some(session) = app.session().filter(|s| s.has_recording()) {
         spans.extend(separator());
         if app.is_past_session() {
             spans.push(Span::styled(
@@ -33,7 +33,7 @@ fn status_line(app: &App) -> Line<'static> {
                     .add_modifier(Modifier::BOLD),
             ));
         }
-        spans.push(Span::raw(session_date_label(&app.session.name)));
+        spans.push(Span::raw(session_date_label(&session.name)));
     }
     Line::from(spans)
 }

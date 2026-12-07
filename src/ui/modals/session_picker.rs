@@ -38,8 +38,8 @@ pub struct SessionPickerModal {
     error: Option<&'static str>,
 }
 
-struct SessionEntry {
-    dir: PathBuf,
+pub struct SessionEntry {
+    pub dir: PathBuf,
     when: String,
     length: String,
     takes: String,
@@ -114,7 +114,7 @@ impl SessionPickerModal {
                 .iter()
                 .enumerate()
                 .map(|(i, entry)| {
-                    let is_open = entry.dir == app.session.dir();
+                    let is_open = app.session().is_some_and(|s| s.dir() == entry.dir);
                     ListItem::new(entry_line(entry, i == self.cursor, is_open))
                 })
                 .collect();
@@ -158,7 +158,7 @@ impl From<&Session> for SessionEntry {
     }
 }
 
-fn error_message(err: &AppError) -> &'static str {
+pub fn error_message(err: &AppError) -> &'static str {
     match err {
         AppError::Unavailable(Unavailable::NotWhileRecording) => "Stop recording first",
         AppError::Unavailable(_) => "Couldn't open that session",
@@ -169,7 +169,7 @@ fn error_message(err: &AppError) -> &'static str {
     }
 }
 
-fn entry_line(entry: &SessionEntry, focused: bool, is_open: bool) -> Line<'static> {
+pub fn entry_line(entry: &SessionEntry, focused: bool, is_open: bool) -> Line<'static> {
     let pointer = if focused { "▸ " } else { "  " };
     let when_style = if focused {
         Style::default()

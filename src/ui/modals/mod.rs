@@ -2,7 +2,7 @@ mod channel_picker;
 mod help;
 mod load_template;
 mod save_template;
-mod session_picker;
+pub(crate) mod session_picker;
 mod settings;
 mod takes;
 

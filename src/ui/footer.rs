@@ -56,7 +56,7 @@ fn right(app: &App, view: &View) -> Line<'static> {
     Line::from(spans)
 }
 
-fn quit_prompt(bounces_in_flight: usize) -> String {
+pub fn quit_prompt(bounces_in_flight: usize) -> String {
     match bounces_in_flight {
         0 => "Quit?".to_string(),
         1 => "1 bounce still running. Quit anyway?".to_string(),

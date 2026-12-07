@@ -65,7 +65,9 @@ impl TimelineLayout {
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
     let inner = panel(frame, area, "Timeline", None, None);
 
-    let session = &app.session;
+    let Some(session) = app.session() else {
+        return;
+    };
     if !session.has_recording() {
         frame.render_widget(Paragraph::new(dim_status("No recording")), inner);
         return;

@@ -87,6 +87,11 @@ impl Settings {
     }
 }
 
+/// Where the app keeps what it remembers between runs.
+pub fn state_path() -> PathBuf {
+    settings_dir().join("state.toml")
+}
+
 fn settings_path() -> PathBuf {
     settings_dir().join("config.toml")
 }

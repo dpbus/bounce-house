@@ -63,11 +63,6 @@ impl Recorder {
         self.capture.take().map(Capture::stop)
     }
 
-    /// Restarts the live clock for a new session on the same input.
-    pub fn restart_clock(&mut self) {
-        self.since = Local::now();
-    }
-
     pub fn drain_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
         self.input_device.faults().drain()
     }

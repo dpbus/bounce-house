@@ -27,9 +27,10 @@ struct MarkerColumn {
 }
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    match &app.mode {
-        Mode::Review(player) => draw_review(frame, area, app, &player.peaks),
-        Mode::Live(recorder) => draw_live(frame, area, app, recorder),
+    match app.deck().map(|d| &d.mode) {
+        Some(Mode::Review(player)) => draw_review(frame, area, app, &player.peaks),
+        Some(Mode::Live(recorder)) => draw_live(frame, area, app, recorder),
+        None => {}
     }
 }
 
@@ -58,15 +59,17 @@ fn draw_live(frame: &mut Frame, area: Rect, app: &App, recorder: &Recorder) {
         recorder.input_device.sample_position(),
     );
     let amps = waveform_amps(recorder.level_history.samples(), &layout);
-    let markers: Vec<MarkerColumn> = app
-        .session
+    let Some(session) = app.session() else {
+        return;
+    };
+    let markers: Vec<MarkerColumn> = session
         .timeline()
         .markers()
         .iter()
         .filter_map(|m| {
             let abs = app.relative_to_absolute(m.sample)?;
             let col = layout.sample_to_column(abs)?;
-            let color = app.session.timeline().marker_color_index(m.sample);
+            let color = session.timeline().marker_color_index(m.sample);
             Some(MarkerColumn { col, color })
         })
         .collect();
@@ -76,13 +79,15 @@ fn draw_live(frame: &mut Frame, area: Rect, app: &App, recorder: &Recorder) {
 
 /// The whole finished recording squeezed into the panel, start to end.
 fn draw_review(frame: &mut Frame, area: Rect, app: &App, peaks: &ReviewPeaks) {
+    let Some(session) = app.session() else {
+        return;
+    };
     let peak_map = peaks.peak_map();
-    let end_sample = app
-        .session
+    let end_sample = session
         .end_sample()
         .unwrap_or_else(|| peak_map.covered_samples())
         .max(1);
-    let secs = app.session.timeline().secs_at(end_sample);
+    let secs = session.timeline().secs_at(end_sample);
     let block = panel_block(review_title(peaks.status(), secs, peak_map, end_sample));
     let Some(rows) = PanelRows::new(frame, area, block) else {
         return;
@@ -101,7 +106,7 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, peaks: &ReviewPeaks) {
         .columns()
         .map(|samples| peak_map.peak_between(samples).map(|amp| (amp, true)))
         .collect();
-    let timeline = app.session.timeline();
+    let timeline = session.timeline();
     let markers: Vec<MarkerColumn> = timeline
         .markers()
         .iter()

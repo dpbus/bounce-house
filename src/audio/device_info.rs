@@ -11,8 +11,6 @@ pub struct DeviceInfo {
     pub(super) name: String,
     input_channel_count: u16,
     input_sample_rate: SampleRate,
-    /// `None` for input-only devices (e.g., debug fake devices).
-    output_channel_count: Option<u16>,
 }
 
 impl DeviceInfo {
@@ -36,17 +34,11 @@ impl DeviceInfo {
         let input_channel_count = input_config.channels;
         let input_sample_rate = SampleRate(input_config.sample_rate);
 
-        let output_channel_count = cpal_device.default_output_config().ok().map(|config| {
-            let cfg: cpal::StreamConfig = config.into();
-            cfg.channels
-        });
-
         Some(DeviceInfo {
             cpal_device,
             name,
             input_channel_count,
             input_sample_rate,
-            output_channel_count,
         })
     }
 
@@ -55,14 +47,12 @@ impl DeviceInfo {
         name: String,
         input_channel_count: u16,
         input_sample_rate: SampleRate,
-        output_channel_count: Option<u16>,
     ) -> Self {
         DeviceInfo {
             cpal_device,
             name,
             input_channel_count,
             input_sample_rate,
-            output_channel_count,
         }
     }
 
@@ -76,9 +66,5 @@ impl DeviceInfo {
 
     pub fn input_sample_rate(&self) -> SampleRate {
         self.input_sample_rate
-    }
-
-    pub fn output_channel_count(&self) -> Option<u16> {
-        self.output_channel_count
     }
 }

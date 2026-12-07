@@ -66,14 +66,16 @@ impl Bouncer {
 
     /// Applies finished work to `current` or to the parked session it
     /// belongs to.
-    pub fn deliver(&mut self, current: &mut Session) {
+    pub fn deliver(&mut self, mut current: Option<&mut Session>) {
         for update in self.pool.drain_updates() {
             let bounce = self
                 .pending
                 .settle(update.take_id, &update.event)
                 .filter(|b| !b.discard);
             let owner = bounce.and_then(|bounce| {
-                std::iter::once(&mut *current)
+                current
+                    .as_deref_mut()
+                    .into_iter()
                     .chain(&mut self.parked)
                     .find(|s| s.dir() == bounce.session_dir)
             });

@@ -6,6 +6,7 @@ mod bouncer;
 mod capture;
 mod channel;
 mod dispatch;
+mod last_used;
 mod level_history;
 mod meters;
 mod mode;

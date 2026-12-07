@@ -17,7 +17,7 @@ pub enum Action {
     },
     StopPlayback,
     OpenSession(PathBuf),
-    NewSession,
+    GoHome,
     DropMarker,
     DeleteLastMarker,
     CreateTake {
@@ -49,7 +49,7 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         Action::PlaySegment { segment } => app.play_segment(segment)?,
         Action::StopPlayback => app.stop_playback(),
         Action::OpenSession(dir) => app.open_session(&dir)?,
-        Action::NewSession => app.new_session()?,
+        Action::GoHome => app.go_home()?,
         Action::DropMarker => app.drop_marker(),
         Action::DeleteLastMarker => app.delete_last_marker(),
         Action::CreateTake { segment, name } => app.create_take(segment, &name),

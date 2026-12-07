@@ -21,7 +21,10 @@ enum Strip<'a> {
 fn strips(app: &App) -> Vec<Strip<'_>> {
     match app.recorder() {
         Some(recorder) => recorder.scene.armed().map(Strip::Live).collect(),
-        None => app.session.tracks().iter().map(Strip::Recorded).collect(),
+        None => app
+            .session()
+            .map(|s| s.tracks().iter().map(Strip::Recorded).collect())
+            .unwrap_or_default(),
     }
 }
 
@@ -29,7 +32,7 @@ fn strips(app: &App) -> Vec<Strip<'_>> {
 pub fn strip_count(app: &App) -> usize {
     match app.recorder() {
         Some(recorder) => recorder.scene.armed().count(),
-        None => app.session.tracks().len(),
+        None => app.session().map_or(0, |s| s.tracks().len()),
     }
 }
 

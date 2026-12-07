@@ -1,6 +1,6 @@
-mod device_picker;
-mod footer;
+pub(crate) mod footer;
 mod header;
+mod home;
 mod input;
 mod keymap;
 mod modals;
@@ -27,9 +27,8 @@ use crossterm::{
 use ratatui::prelude::*;
 
 use crate::app::App;
-use crate::audio;
-use crate::dispatch;
-use crate::settings::Settings;
+use crate::last_used::LastUsed;
+use crate::settings::{self, Settings};
 use crate::template::Template;
 use crate::ui::view::View;
 
@@ -51,20 +50,9 @@ fn bootstrap(
     settings: Settings,
     template: Option<Template>,
 ) -> io::Result<()> {
-    let devices = audio::DeviceInfo::list();
-    let device = match device_picker::pick(terminal, devices) {
-        Ok(d) => d,
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(()),
-        Err(e) => return Err(e),
-    };
-
-    let mut app = App::new(device, settings);
-    let mut view = View::new();
-    if let Some(t) = template {
-        let name = t.name.clone();
-        dispatch::fire(dispatch::Action::LoadTemplate(t), &mut app);
-        view.flash_template_load(name);
-    }
+    let last_used = LastUsed::load(&settings::state_path());
+    let mut app = App::new(settings, last_used);
+    let mut view = View::new(template);
     main_loop(terminal, &mut app, &mut view)
 }
 
@@ -74,6 +62,7 @@ fn main_loop(
     view: &mut View,
 ) -> io::Result<()> {
     loop {
+        view.follow_stage(app);
         view.tick();
         app.tick();
         if let Some(fault) = app.drain_device_faults().last() {

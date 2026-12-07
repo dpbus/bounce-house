@@ -2,6 +2,7 @@ use std::fmt;
 
 use crate::app::App;
 use crate::mode::TransportMode;
+use crate::session::Session;
 
 /// Something the user can ask for, without its details, so whether it's
 /// available right now can be asked before choosing a segment or a name.
@@ -38,6 +39,7 @@ pub enum Unavailable {
     NothingRecorded,
     NoOutputDevice,
     OutputRateUnsupported { rate: u32 },
+    NoSession,
 }
 
 impl fmt::Display for Unavailable {
@@ -54,6 +56,7 @@ impl fmt::Display for Unavailable {
             Unavailable::NoMarkerToRemove => "no marker to remove",
             Unavailable::NothingRecorded => "nothing recorded yet",
             Unavailable::NoOutputDevice => "no output device",
+            Unavailable::NoSession => "no session open",
             Unavailable::OutputRateUnsupported { rate } => {
                 return write!(f, "output can't play {} kHz", *rate as f32 / 1000.0);
             }
@@ -93,11 +96,13 @@ impl App {
     fn facts(&self) -> Facts {
         Facts {
             mode: self.transport(),
-            recorded: self.session.has_recording(),
+            recorded: self.session().is_some_and(Session::has_recording),
             armed: self
                 .recorder()
                 .is_some_and(|r| r.scene.armed().next().is_some()),
-            segments: self.session.timeline().last_segment().is_some(),
+            segments: self
+                .session()
+                .is_some_and(|s| s.timeline().last_segment().is_some()),
             unbound_marker: self.has_unbound_marker(),
         }
     }
@@ -125,7 +130,6 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::Play if rolling => Some(NotWhileRecording),
         Kind::Play if !facts.recorded => Some(NothingRecorded),
         Kind::NewSession | Kind::OpenSession if rolling => Some(NotWhileRecording),
-        Kind::NewSession if !facts.recorded => Some(NothingRecorded),
         Kind::EditScene if rolling => Some(NotWhileRecording),
         Kind::EditScene if facts.recorded => Some(AlreadyRecorded),
         Kind::SaveTemplate | Kind::Settings if rolling => Some(NotWhileRecording),

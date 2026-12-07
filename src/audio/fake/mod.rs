@@ -32,7 +32,7 @@ pub fn devices() -> Vec<DeviceInfo> {
             let custom = cpal::platform::CustomDevice::from_device(fake);
             let cpal_device = cpal::Device::from(custom);
             let label = format!("Fake ({} ch)", n);
-            DeviceInfo::from_parts(cpal_device, label, n, SampleRate(SAMPLE_RATE), None)
+            DeviceInfo::from_parts(cpal_device, label, n, SampleRate(SAMPLE_RATE))
         })
         .collect()
 }

@@ -161,7 +161,7 @@ pub const BINDINGS: &[Binding] = &[
         modes: NOT_ROLLING,
         action: KeyAction::NewSession,
         footer: Some("new session"),
-        help: Some((Group::Sessions, "new session, to record again")),
+        help: Some((Group::Sessions, "home: start or open a session")),
     },
     Binding {
         keys: &[key('t')],

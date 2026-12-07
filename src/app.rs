@@ -10,25 +10,36 @@ use crate::availability::{Kind, Unavailable};
 use crate::bouncer::Bouncer;
 use crate::capture::Capture;
 use crate::channel::Channel;
+use crate::last_used::LastUsed;
 use crate::mode::{Mode, TransportMode};
 use crate::peak_map::ReviewPeaks;
 use crate::player::Player;
 use crate::recorder::Recorder;
 use crate::scene::Scene;
 use crate::session::Session;
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::template::{self, Template};
 use crate::timeline::{MergeDirection, Take};
 
 pub struct App {
     pub settings: Settings,
+    pub bouncer: Bouncer,
+    /// The input and template the home screen offers next.
+    pub last_used: LastUsed,
+    pub stage: Stage,
+}
+
+/// Choosing what to do, or working on one session.
+#[allow(clippy::large_enum_variant)]
+pub enum Stage {
+    Home,
+    Deck(Deck),
+}
+
+/// One session and the gear open for it.
+pub struct Deck {
     pub session: Session,
     pub mode: Mode,
-    pub bouncer: Bouncer,
-    /// The input every live session records from.
-    input: DeviceInfo,
-    /// The scene last set up, for the next session's recorder.
-    last_scene: Scene,
 }
 
 #[derive(Debug)]
@@ -64,33 +75,41 @@ impl From<io::Error> for AppError {
 }
 
 impl App {
-    pub fn new(input: DeviceInfo, settings: Settings) -> Self {
-        let session = Session::new(input.input_sample_rate(), &settings);
-        let last_scene = Scene::default();
+    pub fn new(settings: Settings, last_used: LastUsed) -> Self {
         App {
             settings,
-            session,
-            mode: Mode::Live(Recorder::start(&input, &last_scene)),
             bouncer: Bouncer::start(),
-            input,
-            last_scene,
+            last_used,
+            stage: Stage::Home,
         }
     }
 
+    pub fn deck(&self) -> Option<&Deck> {
+        match &self.stage {
+            Stage::Deck(deck) => Some(deck),
+            Stage::Home => None,
+        }
+    }
+
+    pub fn session(&self) -> Option<&Session> {
+        self.deck().map(|d| &d.session)
+    }
+
     pub fn recorder(&self) -> Option<&Recorder> {
-        self.mode.recorder()
+        self.deck()?.mode.recorder()
     }
 
     pub fn player(&self) -> Option<&Player> {
-        self.mode.player()
+        self.deck()?.mode.player()
     }
 
     pub fn transport(&self) -> TransportMode {
-        self.mode.transport()
+        self.deck()
+            .map_or(TransportMode::Idle, |d| d.mode.transport())
     }
 
     pub fn is_reviewing(&self) -> bool {
-        matches!(self.mode, Mode::Review(_))
+        self.player().is_some()
     }
 
     pub fn is_past_session(&self) -> bool {
@@ -117,8 +136,9 @@ impl App {
     }
 
     pub fn recording_duration_secs(&self) -> Option<u64> {
-        let sr = (self.session.sample_rate().0 as u64).max(1);
-        let samples = self.rel_sample_position().or(self.session.end_sample())?;
+        let session = self.session()?;
+        let sr = (session.sample_rate().0 as u64).max(1);
+        let samples = self.rel_sample_position().or(session.end_sample())?;
         Some(samples / sr)
     }
 
@@ -130,16 +150,22 @@ impl App {
     }
 
     pub fn tick(&mut self) {
-        self.bouncer.deliver(&mut self.session);
-        match &mut self.mode {
-            Mode::Live(recorder) => recorder.tick(),
-            Mode::Review(player) => player.tick(),
+        match &mut self.stage {
+            Stage::Home => self.bouncer.deliver(None),
+            Stage::Deck(deck) => {
+                self.bouncer.deliver(Some(&mut deck.session));
+                match &mut deck.mode {
+                    Mode::Live(recorder) => recorder.tick(),
+                    Mode::Review(player) => player.tick(),
+                }
+            }
         }
     }
 
     /// Plays one segment, replacing whatever is playing.
     pub fn play_segment(&mut self, segment: usize) -> Result<(), AppError> {
-        let Some((start, end)) = self.session.timeline().segments().nth(segment) else {
+        let session = self.session().ok_or(Unavailable::NoSession)?;
+        let Some((start, end)) = session.timeline().segments().nth(segment) else {
             return Ok(());
         };
         self.play(start..end)
@@ -151,19 +177,25 @@ impl App {
             self.stop_playback();
             return Ok(());
         }
-        self.play(0..self.session.end_sample().unwrap_or(u64::MAX))
+        let session = self.session().ok_or(Unavailable::NoSession)?;
+        self.play(0..session.end_sample().unwrap_or(u64::MAX))
     }
 
     pub fn stop_playback(&mut self) {
-        if let Some(player) = self.mode.player_mut() {
+        if let Stage::Deck(Deck {
+            mode: Mode::Review(player),
+            ..
+        }) = &mut self.stage
+        {
             player.stop();
         }
     }
 
     fn play(&mut self, range: Range<u64>) -> Result<(), AppError> {
         self.check(Kind::Play)?;
-        let player = self.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
-        player.play(&self.session, range)?;
+        let deck = deck_mut(&mut self.stage)?;
+        let player = deck.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
+        player.play(&deck.session, range)?;
         Ok(())
     }
 
@@ -172,14 +204,33 @@ impl App {
         self.bouncer.in_flight()
     }
 
+    /// Opens `input` and starts a session to record from it, armed and
+    /// labelled as `template` says.
+    pub fn start_session(&mut self, input: &DeviceInfo, template: Option<&Template>) {
+        self.leave_deck();
+        let scene = template.map(|t| t.scene.clone()).unwrap_or_default();
+        let recorder = Recorder::start(input, &scene);
+        let session = Session::new(recorder.input_device.sample_rate(), &self.settings);
+        self.stage = Stage::Deck(Deck {
+            session,
+            mode: Mode::Live(recorder),
+        });
+        self.last_used = LastUsed {
+            input: Some(input.name().to_string()),
+            template: template.map(|t| t.name.clone()),
+        };
+        self.last_used.save(&settings::state_path());
+    }
+
     pub fn start_recording(&mut self) -> Result<(), AppError> {
         self.check(Kind::Record)?;
-        let recorder = self
+        let deck = deck_mut(&mut self.stage)?;
+        let recorder = deck
             .mode
             .recorder_mut()
             .ok_or(Unavailable::AlreadyRecorded)?;
         let armed: Vec<Channel> = recorder.scene.armed().cloned().collect();
-        let tracks = self
+        let tracks = deck
             .session
             .start_recording(&armed)
             .ok_or(Unavailable::NothingArmed)?;
@@ -187,7 +238,7 @@ impl App {
             .iter()
             .map(|track| ChannelOutput {
                 channel: track.index,
-                path: self.session.dir().join(&track.file),
+                path: deck.session.dir().join(&track.file),
             })
             .collect();
         let capture = Capture::start(&recorder.input_device, outputs);
@@ -195,85 +246,82 @@ impl App {
         Ok(())
     }
 
-    /// Replaces the current session with the one saved in `dir`, for
-    /// review. Refused while recording. Bounces the opened session never
-    /// finished are restarted.
+    /// Opens the session saved in `dir` for review, in place of any
+    /// open one. Refused while recording. Bounces it never finished are
+    /// restarted.
     pub fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
         self.check(Kind::OpenSession)?;
-        if dir == self.session.dir() {
+        if self.session().is_some_and(|s| s.dir() == dir) {
             return Ok(());
         }
-        if let Some(session) = self.bouncer.unpark(dir) {
-            // Still bouncing in memory, so carry on with that copy; the
-            // one on disk would restart its bounces.
-            self.replace_session(session, true);
-        } else {
-            let mut session =
-                Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
-            session.finish_interrupted_recording();
-            self.replace_session(session, true);
-            for take in self.session.takes_to_rebounce() {
-                self.dispatch_bounce(take);
+        // A session still bouncing in memory carries on with that copy;
+        // the one on disk would restart its bounces.
+        let (session, rebounce) = match self.bouncer.unpark(dir) {
+            Some(session) => (session, Vec::new()),
+            None => {
+                let mut session =
+                    Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
+                session.finish_interrupted_recording();
+                let rebounce = session.takes_to_rebounce();
+                (session, rebounce)
             }
+        };
+        if !session.has_recording() {
+            self.bouncer.park(session);
+            return Err(Unavailable::NothingRecorded.into());
+        }
+        self.leave_deck();
+        let mode = Mode::Review(Player::open(&session, true));
+        self.stage = Stage::Deck(Deck { session, mode });
+        for take in rebounce {
+            self.dispatch_bounce(take);
         }
         Ok(())
     }
 
-    /// Starts a fresh session to record into; a no-op if the current
-    /// one hasn't recorded yet.
-    pub fn new_session(&mut self) -> Result<(), AppError> {
+    /// Back to the home screen, to start another session or open one.
+    pub fn go_home(&mut self) -> Result<(), AppError> {
         self.check(Kind::NewSession)?;
-        if !self.session.has_recording() {
-            return Ok(());
-        }
-        let session = Session::new(self.input.input_sample_rate(), &self.settings);
-        self.replace_session(session, false);
+        self.leave_deck();
         Ok(())
     }
 
-    /// The one place the current session changes. Opens the gear to
-    /// match it, and keeps the old one around until its bounces finish.
-    fn replace_session(&mut self, session: Session, past_session: bool) {
-        let old = std::mem::replace(&mut self.session, session);
-        self.bouncer.park(old);
-        if self.session.has_recording() {
-            self.remember_scene();
-            self.mode = Mode::Review(Player::open(&self.session, past_session));
-        } else if let Mode::Live(recorder) = &mut self.mode {
-            recorder.restart_clock();
-        } else {
-            self.mode = Mode::Live(Recorder::start(&self.input, &self.last_scene));
-        }
-    }
-
-    fn remember_scene(&mut self) {
-        if let Some(recorder) = self.recorder() {
-            self.last_scene = recorder.scene.clone();
+    /// Closes the deck's gear, keeping its session until its bounces
+    /// finish.
+    fn leave_deck(&mut self) {
+        if let Stage::Deck(deck) = std::mem::replace(&mut self.stage, Stage::Home) {
+            self.bouncer.park(deck.session);
         }
     }
 
     /// Ends the recording and switches to reviewing it, which closes
     /// the input.
     pub fn stop_recording(&mut self) {
-        let Some(recorded) = self.mode.recorder_mut().and_then(Recorder::stop) else {
+        let Stage::Deck(deck) = &mut self.stage else {
             return;
         };
-        self.session.stop_recording(recorded.end_sample);
+        let Some(recorded) = deck.mode.recorder_mut().and_then(Recorder::stop) else {
+            return;
+        };
+        let session = &mut deck.session;
+        session.stop_recording(recorded.end_sample);
         let player = match recorded.peak_map {
             Some(peak_map) => {
                 // Unsaved just means the next open scans the tracks.
-                let _ = peak_map.save(&self.session.peak_map_path());
+                let _ = peak_map.save(&session.peak_map_path());
                 Player::new(ReviewPeaks::Saved(peak_map), false)
             }
-            None => Player::open(&self.session, false),
+            None => Player::open(session, false),
         };
-        self.remember_scene();
-        self.mode = Mode::Review(player);
+        deck.mode = Mode::Review(player);
     }
 
     pub fn drop_marker(&mut self) {
-        if let Some(rel) = self.rel_sample_position() {
-            self.session.drop_marker(rel);
+        let Some(rel) = self.rel_sample_position() else {
+            return;
+        };
+        if let Stage::Deck(deck) = &mut self.stage {
+            deck.session.drop_marker(rel);
         }
     }
 
@@ -281,11 +329,13 @@ impl App {
         if self.capture().is_none() {
             return;
         }
-        self.session.delete_last_marker();
+        if let Stage::Deck(deck) = &mut self.stage {
+            deck.session.delete_last_marker();
+        }
     }
 
     pub fn has_unbound_marker(&self) -> bool {
-        self.session.last_marker_unbound()
+        self.session().is_some_and(Session::last_marker_unbound)
     }
 
     /// Names a segment as a take and dispatches its bounce. Trims the
@@ -294,7 +344,10 @@ impl App {
         let Some(name) = normalized_take_name(name) else {
             return;
         };
-        if let Some(take) = self.session.create_take(segment, name) {
+        let Stage::Deck(deck) = &mut self.stage else {
+            return;
+        };
+        if let Some(take) = deck.session.create_take(segment, name) {
             self.dispatch_bounce(take);
         }
     }
@@ -302,7 +355,10 @@ impl App {
     /// Merges a segment into its neighbour and bounces the merged take,
     /// if the merge produced one.
     pub fn merge_segments(&mut self, source: usize, target: MergeDirection) {
-        let Some(merge) = self.session.merge_segments(source, target) else {
+        let Stage::Deck(deck) = &mut self.stage else {
+            return;
+        };
+        let Some(merge) = deck.session.merge_segments(source, target) else {
             return;
         };
         for take in &merge.removed {
@@ -315,13 +371,18 @@ impl App {
 
     fn dispatch_bounce(&mut self, take: Take) {
         let durable = self.capture().map(Capture::durable);
-        self.bouncer.submit(&self.session, take, durable);
+        if let Stage::Deck(deck) = &self.stage {
+            self.bouncer.submit(&deck.session, take, durable);
+        }
     }
 
     /// Trims the name; silently no-ops for an empty name or unknown take.
     pub fn rename_take(&mut self, take_id: Uuid, name: &str) {
-        if let Some(name) = normalized_take_name(name) {
-            self.session.rename_take(take_id, name);
+        let Some(name) = normalized_take_name(name) else {
+            return;
+        };
+        if let Stage::Deck(deck) = &mut self.stage {
+            deck.session.rename_take(take_id, name);
         }
     }
 
@@ -337,15 +398,22 @@ impl App {
         template::list(&self.settings.templates_dir).unwrap_or_default()
     }
 
+    fn recorder_mut(&mut self) -> Option<&mut Recorder> {
+        match &mut self.stage {
+            Stage::Deck(deck) => deck.mode.recorder_mut(),
+            Stage::Home => None,
+        }
+    }
+
     pub fn load_template(&mut self, template: &Template) {
-        if let Some(recorder) = self.mode.recorder_mut() {
+        if let Some(recorder) = self.recorder_mut() {
             recorder.scene.apply(&template.scene);
         }
     }
 
     fn scene_mut(&mut self) -> Option<&mut Scene> {
         self.check(Kind::EditScene).ok()?;
-        self.mode.recorder_mut().map(|r| &mut r.scene)
+        self.recorder_mut().map(|r| &mut r.scene)
     }
 
     pub fn toggle_armed(&mut self, channel_index: u16) {
@@ -361,7 +429,7 @@ impl App {
     }
 
     fn capture_mut(&mut self) -> Option<&mut Capture> {
-        self.mode.recorder_mut().and_then(Recorder::capture_mut)
+        self.recorder_mut().and_then(Recorder::capture_mut)
     }
 
     pub fn pause(&mut self) -> Result<(), AppError> {
@@ -381,9 +449,16 @@ impl App {
     }
 
     pub fn cycle_waveform_window(&mut self) {
-        if let Some(recorder) = self.mode.recorder_mut() {
+        if let Some(recorder) = self.recorder_mut() {
             recorder.cycle_waveform_window();
         }
+    }
+}
+
+fn deck_mut(stage: &mut Stage) -> Result<&mut Deck, Unavailable> {
+    match stage {
+        Stage::Deck(deck) => Ok(deck),
+        Stage::Home => Err(Unavailable::NoSession),
     }
 }
 

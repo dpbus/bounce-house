@@ -32,7 +32,9 @@ pub(crate) fn send(action: Action, app: &mut App, view: &mut View) {
 }
 
 fn open_naming_for_last_segment(app: &App, view: &mut View) {
-    let timeline = app.session.timeline();
+    let Some(timeline) = app.session().map(|s| s.timeline()) else {
+        return;
+    };
     if let Some(segment) = timeline.last_segment() {
         view.open_modal(ActiveModal::Takes(TakesModal::naming(timeline, segment)));
     }
@@ -52,13 +54,15 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             open_naming_for_last_segment(app, view);
         }
         KeyAction::NameLastSegment => open_naming_for_last_segment(app, view),
-        KeyAction::NewSession => send(Action::NewSession, app, view),
+        KeyAction::NewSession => send(Action::GoHome, app, view),
         KeyAction::OpenSessionPicker => {
             view.open_modal(ActiveModal::SessionPicker(SessionPickerModal::new(app)));
         }
         KeyAction::OpenTakes => {
-            let modal = TakesModal::new(app.session.timeline());
-            view.open_modal(ActiveModal::Takes(modal));
+            if let Some(session) = app.session() {
+                let modal = TakesModal::new(session.timeline());
+                view.open_modal(ActiveModal::Takes(modal));
+            }
         }
         KeyAction::DeleteLastMarker => send(Action::DeleteLastMarker, app, view),
         KeyAction::Pause => send(Action::Pause, app, view),

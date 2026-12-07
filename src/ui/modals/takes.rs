@@ -98,7 +98,10 @@ impl TakesModal {
     }
 
     fn handle_browse_key(&mut self, key: KeyEvent, app: &mut App, view: &mut View) -> ModalOutcome {
-        let rows = segment_rows(app.session.timeline());
+        let Some(session) = app.session() else {
+            return ModalOutcome::Close;
+        };
+        let rows = segment_rows(session.timeline());
         match key.code {
             KeyCode::Esc | KeyCode::Char('l') | KeyCode::Char('L') => return ModalOutcome::Close,
             KeyCode::Char(' ') if can_play(app) && self.cursor < rows.len() => {
@@ -132,7 +135,10 @@ impl TakesModal {
         match key.code {
             KeyCode::Esc => self.finish_edit(),
             KeyCode::Enter => {
-                let action = segment_rows(app.session.timeline())
+                let action = app
+                    .session()
+                    .map(|s| segment_rows(s.timeline()))
+                    .unwrap_or_default()
                     .get(self.cursor)
                     .map(|row| commit_action(self.cursor, row.take, input.value()));
                 if let Some(action) = action {
@@ -157,7 +163,9 @@ impl TakesModal {
     }
 
     fn handle_merge_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
-        let timeline = app.session.timeline();
+        let Some(timeline) = app.session().map(|s| s.timeline()) else {
+            return ModalOutcome::Close;
+        };
         match key.code {
             KeyCode::Esc => self.mode = Mode::Browse,
             KeyCode::Up | KeyCode::Char('k') => self.pick_merge(timeline, MergeDirection::Above),
@@ -201,7 +209,9 @@ impl TakesModal {
     }
 
     pub fn draw(&self, frame: &mut Frame, app: &App) {
-        let timeline = app.session.timeline();
+        let Some(timeline) = app.session().map(|s| s.timeline()) else {
+            return;
+        };
         let rows = segment_rows(timeline);
         let plan = self.merge_plan(timeline);
         let playing = playing_index(&rows, playing_range(app));

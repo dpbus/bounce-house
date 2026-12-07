@@ -8,10 +8,12 @@ use crate::audio::DeviceFault;
 use crate::availability::Unavailable;
 use crate::dispatch::{Action, fire};
 use crate::mode::TransportMode;
+use crate::template::Template;
 use crate::ui::ChannelStrips;
 use crate::ui::ModalOutcome;
 use crate::ui::footer;
 use crate::ui::header;
+use crate::ui::home::Home;
 use crate::ui::input;
 use crate::ui::modals::ActiveModal;
 use crate::ui::panels::{timeline, waveform};
@@ -36,6 +38,10 @@ pub struct View {
     last_device_fault: Option<Flash<DeviceFault>>,
     last_refusal: Option<Flash<Unavailable>>,
     pub channel_strips: ChannelStrips,
+    /// Shown while no session is open.
+    home: Option<Home>,
+    /// Given at launch with `-t`; offered on the first home screen.
+    launch_template: Option<Template>,
     pub total_ticks: u64,
 }
 
@@ -62,7 +68,7 @@ impl<T> Flash<T> {
 }
 
 impl View {
-    pub fn new() -> Self {
+    pub fn new(launch_template: Option<Template>) -> Self {
         Self {
             active_modal: None,
             confirm_stop: false,
@@ -72,7 +78,27 @@ impl View {
             last_device_fault: None,
             last_refusal: None,
             channel_strips: ChannelStrips::new(),
+            home: None,
+            launch_template,
             total_ticks: 0,
+        }
+    }
+
+    /// Builds the home screen when the app goes home, and clears it and
+    /// the session's screen state when a session opens.
+    pub fn follow_stage(&mut self, app: &App) {
+        match (app.deck(), &self.home) {
+            (None, None) => {
+                self.home = Some(Home::new(app, self.launch_template.take()));
+                self.active_modal = None;
+                self.confirm_stop = false;
+                self.confirm_quit = false;
+            }
+            (Some(_), Some(_)) => {
+                self.home = None;
+                self.channel_strips = ChannelStrips::new();
+            }
+            _ => {}
         }
     }
 
@@ -144,6 +170,10 @@ impl View {
     }
 
     pub fn draw(&self, frame: &mut Frame, app: &App) {
+        if let Some(home) = &self.home {
+            home.draw(frame);
+            return;
+        }
         let block = outer_block(app);
         let inner = block.inner(frame.area());
         frame.render_widget(block, frame.area());
@@ -196,6 +226,9 @@ impl View {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, app: &mut App) -> input::Outcome {
+        if let Some(home) = &mut self.home {
+            return home.handle_key(key, app);
+        }
         if self.confirm_stop {
             self.confirm_stop = false;
             if confirms_stop(key) {
@@ -278,7 +311,7 @@ mod tests {
 
     #[test]
     fn new_view_has_no_active_overlays() {
-        let view = View::new();
+        let view = View::new(None);
         assert!(view.active_modal.is_none());
         assert!(!view.confirm_stop_active());
         assert!(!view.confirm_quit_active());
@@ -288,12 +321,12 @@ mod tests {
 
     #[test]
     fn open_confirm_stop_and_quit_track_state() {
-        let mut view = View::new();
+        let mut view = View::new(None);
         view.open_confirm_stop();
         assert!(view.confirm_stop_active());
         assert!(!view.confirm_quit_active());
 
-        let mut view = View::new();
+        let mut view = View::new(None);
         view.open_confirm_quit();
         assert!(view.confirm_quit_active());
         assert!(!view.confirm_stop_active());
@@ -301,21 +334,21 @@ mod tests {
 
     #[test]
     fn flash_template_save_surfaces_through_recent() {
-        let mut view = View::new();
+        let mut view = View::new(None);
         view.flash_template_save("drums".into());
         assert_eq!(view.recent_template_save(), Some("drums"));
     }
 
     #[test]
     fn flash_template_load_surfaces_through_recent() {
-        let mut view = View::new();
+        let mut view = View::new(None);
         view.flash_template_load("vocals".into());
         assert_eq!(view.recent_template_load(), Some("vocals"));
     }
 
     #[test]
     fn flash_save_and_load_are_independent() {
-        let mut view = View::new();
+        let mut view = View::new(None);
         view.flash_template_save("a".into());
         view.flash_template_load("b".into());
         assert_eq!(view.recent_template_save(), Some("a"));
@@ -340,7 +373,7 @@ mod tests {
 
     #[test]
     fn recent_template_returns_none_after_window_passes() {
-        let mut view = View::new();
+        let mut view = View::new(None);
         view.last_template_save = Some(Flash {
             value: "old".to_string(),
             at: Local::now() - Duration::seconds(TEMPLATE_FEEDBACK_SECS + 1),
