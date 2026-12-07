@@ -3,70 +3,35 @@ use std::io;
 use std::ops::Range;
 use std::path::Path;
 
-use chrono::{DateTime, Local};
-
 use uuid::Uuid;
 
-use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo, OpenError, OutputDevice};
+use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo};
 use crate::availability::{Kind, Unavailable};
 use crate::bounce::{BounceEvent, BounceJob, BouncePool};
 use crate::capture::Capture;
 use crate::channel::Channel;
-use crate::mixer::Mixer;
+use crate::mode::{Mode, TransportMode};
 use crate::peak_map::ReviewPeaks;
-use crate::playback::Playback;
+use crate::player::Player;
+use crate::recorder::Recorder;
+use crate::scene::Scene;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::template::{self, Template};
 use crate::timeline::{MergeDirection, Take};
-use crate::transport::Transport;
-use crate::units::SampleRate;
 
 pub struct App {
     pub settings: Settings,
     pub session: Session,
-    pub mixer: Mixer,
-    pub transport: Transport,
+    pub mode: Mode,
     pub bounce_pool: BouncePool,
-    /// Set while a finished recording is on screen; `None` while live.
-    pub review: Option<Review>,
-    /// When the current session was started, for the live clock.
-    live_since: DateTime<Local>,
+    /// The input every live session records from.
+    input: DeviceInfo,
+    /// The scene last set up, for the next session's recorder.
+    last_scene: Scene,
     /// Sessions swapped out (Ctrl+N, Ctrl+O) while their bounces were
     /// still running, kept until those finish so the results are saved.
     sessions_awaiting_bounces: Vec<Session>,
-}
-
-/// A finished recording on screen: just stopped, or opened from disk.
-pub struct Review {
-    pub peaks: ReviewPeaks,
-    /// Opened from the session list rather than recorded just now.
-    pub past_session: bool,
-    /// Opened on first play, at the recording's rate.
-    pub output: Option<OutputDevice>,
-}
-
-impl Review {
-    fn new(peaks: ReviewPeaks, past_session: bool) -> Self {
-        Review {
-            peaks,
-            past_session,
-            output: None,
-        }
-    }
-
-    fn output(&mut self, sample_rate: SampleRate) -> Result<&OutputDevice, Unavailable> {
-        let output = match self.output.take() {
-            Some(output) => output,
-            None => OutputDevice::open(sample_rate).map_err(|err| match err {
-                OpenError::NoDevice => Unavailable::NoOutputDevice,
-                OpenError::RateUnsupported => Unavailable::OutputRateUnsupported {
-                    rate: sample_rate.0,
-                },
-            })?,
-        };
-        Ok(self.output.insert(output))
-    }
 }
 
 #[derive(Debug)]
@@ -102,61 +67,78 @@ impl From<io::Error> for AppError {
 }
 
 impl App {
-    pub fn new(info: DeviceInfo, settings: Settings) -> Self {
-        let session = Session::new(info.input_sample_rate(), &settings);
+    pub fn new(input: DeviceInfo, settings: Settings) -> Self {
+        let session = Session::new(input.input_sample_rate(), &settings);
+        let last_scene = Scene::default();
         App {
             settings,
             session,
-            mixer: Mixer::start(&info),
-            transport: Transport::new(),
+            mode: Mode::Live(Recorder::start(&input, &last_scene)),
             bounce_pool: BouncePool::start(),
-            review: None,
-            live_since: Local::now(),
+            input,
+            last_scene,
             sessions_awaiting_bounces: Vec::new(),
         }
     }
 
+    pub fn recorder(&self) -> Option<&Recorder> {
+        self.mode.recorder()
+    }
+
+    pub fn player(&self) -> Option<&Player> {
+        self.mode.player()
+    }
+
+    pub fn transport(&self) -> TransportMode {
+        self.mode.transport()
+    }
+
     pub fn is_reviewing(&self) -> bool {
-        self.review.is_some()
+        matches!(self.mode, Mode::Review(_))
     }
 
     pub fn is_past_session(&self) -> bool {
-        self.review.as_ref().is_some_and(|r| r.past_session)
+        self.player().is_some_and(|p| p.past_session)
     }
 
     /// Seconds since the current session started.
     pub fn live_secs(&self) -> u64 {
-        (Local::now() - self.live_since).num_seconds().max(0) as u64
+        self.recorder().map_or(0, Recorder::live_secs)
+    }
+
+    fn capture(&self) -> Option<&Capture> {
+        self.recorder().and_then(Recorder::capture)
+    }
+
+    /// Where the tape is, in samples since recording started.
+    pub fn rel_sample_position(&self) -> Option<u64> {
+        self.capture().map(Capture::rel_sample_position)
+    }
+
+    /// The input's sample clock at `rel` samples into the recording.
+    pub fn relative_to_absolute(&self, rel: u64) -> Option<u64> {
+        self.capture().map(|c| c.absolute(rel))
     }
 
     pub fn recording_duration_secs(&self) -> Option<u64> {
         let sr = (self.session.sample_rate().0 as u64).max(1);
-        let samples = self
-            .transport
-            .rel_sample_position()
-            .or(self.session.end_sample())?;
+        let samples = self.rel_sample_position().or(self.session.end_sample())?;
         Some(samples / sr)
     }
 
     /// Trouble the input or output device has reported since last asked.
     pub fn drain_device_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
-        let output = self
-            .review
-            .iter()
-            .flat_map(|r| &r.output)
-            .flat_map(|o| o.faults().drain());
-        self.mixer.drain_faults().chain(output)
+        let input = self.recorder().into_iter().flat_map(|r| r.drain_faults());
+        let output = self.player().into_iter().flat_map(|p| p.drain_faults());
+        input.chain(output)
     }
 
     pub fn tick(&mut self) {
         self.apply_bounce_events();
-        self.stop_finished_playback();
-        if let Some(review) = &mut self.review {
-            review.peaks.poll();
+        match &mut self.mode {
+            Mode::Live(recorder) => recorder.tick(),
+            Mode::Review(player) => player.tick(),
         }
-        let recorded = self.transport.capture().is_some_and(|c| !c.is_paused());
-        self.mixer.drain_observations(recorded);
-        self.mixer.evict_old_history();
     }
 
     /// Plays one segment, replacing whatever is playing.
@@ -164,32 +146,29 @@ impl App {
         let Some((start, end)) = self.session.timeline().segments().nth(segment) else {
             return Ok(());
         };
-        self.transport.stop_playback();
         self.play(start..end)
     }
 
     /// Stops playback, or plays the whole recording.
     pub fn toggle_playback(&mut self) -> Result<(), AppError> {
-        if self.transport.is_playing() {
-            self.transport.stop_playback();
+        if self.transport() == TransportMode::Playing {
+            self.stop_playback();
             return Ok(());
         }
         self.play(0..self.session.end_sample().unwrap_or(u64::MAX))
     }
 
-    fn play(&mut self, range: Range<u64>) -> Result<(), AppError> {
-        self.check(Kind::Play)?;
-        let review = self.review.as_mut().ok_or(Unavailable::NothingRecorded)?;
-        let output = review.output(self.session.sample_rate())?;
-        self.transport
-            .start_playback(&self.session, output, range)?;
-        Ok(())
+    pub fn stop_playback(&mut self) {
+        if let Some(player) = self.mode.player_mut() {
+            player.stop();
+        }
     }
 
-    fn stop_finished_playback(&mut self) {
-        if self.transport.playback().is_some_and(Playback::is_finished) {
-            self.transport.stop_playback();
-        }
+    fn play(&mut self, range: Range<u64>) -> Result<(), AppError> {
+        self.check(Kind::Play)?;
+        let player = self.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
+        player.play(&self.session, range)?;
+        Ok(())
     }
 
     /// Bounces still running for this session and any it left behind.
@@ -219,7 +198,11 @@ impl App {
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {
         self.check(Kind::Record)?;
-        let armed: Vec<Channel> = self.mixer.scene.armed().cloned().collect();
+        let recorder = self
+            .mode
+            .recorder_mut()
+            .ok_or(Unavailable::AlreadyRecorded)?;
+        let armed: Vec<Channel> = recorder.scene.armed().cloned().collect();
         let tracks = self
             .session
             .start_recording(&armed)
@@ -231,8 +214,8 @@ impl App {
                 path: self.session.dir().join(&track.file),
             })
             .collect();
-        let capture = Capture::start(&self.mixer.input_device, outputs);
-        self.transport.start_recording(capture);
+        let capture = Capture::start(&recorder.input_device, outputs);
+        recorder.roll(capture);
         Ok(())
     }
 
@@ -272,58 +255,61 @@ impl App {
         if !self.session.has_recording() {
             return Ok(());
         }
-        let sample_rate = self.mixer.input_device.sample_rate();
-        self.replace_session(Session::new(sample_rate, &self.settings), false);
+        let session = Session::new(self.input.input_sample_rate(), &self.settings);
+        self.replace_session(session, false);
         Ok(())
     }
 
-    /// The one place the current session changes. Sets up review to
+    /// The one place the current session changes. Opens the gear to
     /// match it, and keeps the old one around until its bounces finish.
     fn replace_session(&mut self, session: Session, past_session: bool) {
-        self.transport.stop_playback();
         let old = std::mem::replace(&mut self.session, session);
         if old.has_bounces_in_flight() {
             self.sessions_awaiting_bounces.push(old);
         }
-        self.live_since = Local::now();
-        self.review = self.session.has_recording().then(|| {
-            let peaks = ReviewPeaks::open(
-                self.session.peak_map_path(),
-                self.session.recording_track_paths(),
-                self.session.sample_rate(),
-            );
-            Review::new(peaks, past_session)
-        });
+        if self.session.has_recording() {
+            self.remember_scene();
+            self.mode = Mode::Review(Player::open(&self.session, past_session));
+        } else if let Mode::Live(recorder) = &mut self.mode {
+            recorder.restart_clock();
+        } else {
+            self.mode = Mode::Live(Recorder::start(&self.input, &self.last_scene));
+        }
     }
 
+    fn remember_scene(&mut self) {
+        if let Some(recorder) = self.recorder() {
+            self.last_scene = recorder.scene.clone();
+        }
+    }
+
+    /// Ends the recording and switches to reviewing it, which closes
+    /// the input.
     pub fn stop_recording(&mut self) {
-        let Some(recorded) = self.transport.stop_recording() else {
+        let Some(recorded) = self.mode.recorder_mut().and_then(Recorder::stop) else {
             return;
         };
         self.session.stop_recording(recorded.end_sample);
-        let peaks = match recorded.peak_map {
+        let player = match recorded.peak_map {
             Some(peak_map) => {
                 // Unsaved just means the next open scans the tracks.
                 let _ = peak_map.save(&self.session.peak_map_path());
-                ReviewPeaks::Saved(peak_map)
+                Player::new(ReviewPeaks::Saved(peak_map), false)
             }
-            None => ReviewPeaks::open(
-                self.session.peak_map_path(),
-                self.session.recording_track_paths(),
-                self.session.sample_rate(),
-            ),
+            None => Player::open(&self.session, false),
         };
-        self.review = Some(Review::new(peaks, false));
+        self.remember_scene();
+        self.mode = Mode::Review(player);
     }
 
     pub fn drop_marker(&mut self) {
-        if let Some(rel) = self.transport.rel_sample_position() {
+        if let Some(rel) = self.rel_sample_position() {
             self.session.drop_marker(rel);
         }
     }
 
     pub fn delete_last_marker(&mut self) {
-        if !self.transport.is_recording() {
+        if self.capture().is_none() {
             return;
         }
         self.session.delete_last_marker();
@@ -362,7 +348,7 @@ impl App {
             sample_rate: self.session.sample_rate(),
             bounces_dir: self.session.bounces_dir.clone(),
             track_files: self.session.recording_track_paths(),
-            durable: self.transport.capture().map(|c| c.durable()),
+            durable: self.capture().map(Capture::durable),
         };
         self.bounce_pool.dispatch(job);
     }
@@ -374,9 +360,12 @@ impl App {
         }
     }
 
-    pub fn save_template(&mut self, name: &str) -> io::Result<()> {
+    pub fn save_template(&mut self, name: &str) -> Result<(), AppError> {
+        self.check(Kind::SaveTemplate)?;
+        let recorder = self.recorder().ok_or(Unavailable::AlreadyRecorded)?;
         let path = template::path_for_name(&self.settings.templates_dir, name);
-        self.mixer.snapshot_template(name).save(&path)
+        recorder.snapshot_template(name).save(&path)?;
+        Ok(())
     }
 
     pub fn list_templates(&self) -> Vec<Template> {
@@ -384,34 +373,52 @@ impl App {
     }
 
     pub fn load_template(&mut self, template: &Template) {
-        self.mixer.scene.apply(&template.scene);
+        if let Some(recorder) = self.mode.recorder_mut() {
+            recorder.scene.apply(&template.scene);
+        }
+    }
+
+    fn scene_mut(&mut self) -> Option<&mut Scene> {
+        self.check(Kind::EditScene).ok()?;
+        self.mode.recorder_mut().map(|r| &mut r.scene)
     }
 
     pub fn toggle_armed(&mut self, channel_index: u16) {
-        if self.transport.is_recording() {
-            return;
+        if let Some(scene) = self.scene_mut() {
+            scene.toggle_armed(channel_index);
         }
-        self.mixer.scene.toggle_armed(channel_index);
     }
 
     pub fn set_label(&mut self, channel_index: u16, label: Option<String>) {
-        self.mixer.scene.set_label(channel_index, label);
+        if let Some(scene) = self.scene_mut() {
+            scene.set_label(channel_index, label);
+        }
+    }
+
+    fn capture_mut(&mut self) -> Option<&mut Capture> {
+        self.mode.recorder_mut().and_then(Recorder::capture_mut)
     }
 
     pub fn pause(&mut self) -> Result<(), AppError> {
         self.check(Kind::Pause)?;
-        self.transport.pause();
+        if let Some(capture) = self.capture_mut() {
+            capture.pause();
+        }
         Ok(())
     }
 
     pub fn resume(&mut self) -> Result<(), AppError> {
         self.check(Kind::Resume)?;
-        self.transport.resume();
+        if let Some(capture) = self.capture_mut() {
+            capture.resume();
+        }
         Ok(())
     }
 
     pub fn cycle_waveform_window(&mut self) {
-        self.mixer.cycle_waveform_window();
+        if let Some(recorder) = self.mode.recorder_mut() {
+            recorder.cycle_waveform_window();
+        }
     }
 }
 

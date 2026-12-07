@@ -4,8 +4,8 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use crate::app::App;
+use crate::mode::TransportMode;
 use crate::timeline::{Take, Timeline};
-use crate::transport::TransportMode;
 use crate::ui::view::View;
 use crate::ui::widgets::{
     bounce_status_span, dim_status, mmss, panel, take_color, truncate_with_ellipsis,
@@ -77,7 +77,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
     }
 
     let timeline = session.timeline();
-    let is_recording = app.transport.is_recording();
+    let is_recording = matches!(
+        app.transport(),
+        TransportMode::Recording | TransportMode::Paused
+    );
     let layout = TimelineLayout::new(app.recording_duration_secs().unwrap_or(0), panel_rows);
 
     let events = collect_events(timeline, &layout, is_recording);
@@ -101,11 +104,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
     }
 
     let since_secs = app
-        .transport
         .rel_sample_position()
         .map(|rel| timeline.since_last_marker_secs(rel))
         .unwrap_or(0);
-    grid[layout.now_row] = now_line(layout.now_sec, since_secs, app.transport.mode());
+    grid[layout.now_row] = now_line(layout.now_sec, since_secs, app.transport());
 
     frame.render_widget(Paragraph::new(grid), inner);
 }

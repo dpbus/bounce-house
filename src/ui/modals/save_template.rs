@@ -4,6 +4,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::App;
 use crate::dispatch::{Action, dispatch};
+use crate::recorder::Recorder;
 use crate::template;
 use crate::ui::ModalOutcome;
 use crate::ui::text_input::TextInput;
@@ -64,7 +65,10 @@ impl SaveTemplateModal {
     }
 
     pub fn draw(&self, frame: &mut Frame, app: &App) {
-        let n_channels = app.mixer.scene.channels().len() as u16;
+        let Some(recorder) = app.recorder() else {
+            return;
+        };
+        let n_channels = recorder.scene.channels().len() as u16;
         let layout = pick_layout(n_channels);
         let inner = modal(frame, "Save Template", layout.width, layout.height);
 
@@ -82,9 +86,8 @@ impl SaveTemplateModal {
             ])
             .split(inner);
 
-        frame.render_widget(Paragraph::new(header_lines(app)), chunks[0]);
-        let channels: Vec<Line<'static>> = app
-            .mixer
+        frame.render_widget(Paragraph::new(header_lines(recorder)), chunks[0]);
+        let channels: Vec<Line<'static>> = recorder
             .scene
             .channels()
             .iter()
@@ -115,11 +118,11 @@ fn pick_layout(n_channels: u16) -> ContentLayout {
     }
 }
 
-fn header_lines(app: &App) -> Vec<Line<'static>> {
-    let total = app.mixer.input_device.channel_count() as usize;
-    let armed = app.mixer.scene.armed().count();
+fn header_lines(recorder: &Recorder) -> Vec<Line<'static>> {
+    let total = recorder.input_device.channel_count() as usize;
+    let armed = recorder.scene.armed().count();
     vec![
-        labeled("Device:    ", app.mixer.input_device.name().to_string()),
+        labeled("Device:    ", recorder.input_device.name().to_string()),
         labeled("Channels:  ", channels_summary(armed, total)),
     ]
 }

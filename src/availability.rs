@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::app::App;
-use crate::transport::TransportMode;
+use crate::mode::TransportMode;
 
 /// Something the user can ask for, without its details, so whether it's
 /// available right now can be asked before choosing a segment or a name.
@@ -92,9 +92,11 @@ impl App {
 
     fn facts(&self) -> Facts {
         Facts {
-            mode: self.transport.mode(),
+            mode: self.transport(),
             recorded: self.session.has_recording(),
-            armed: self.mixer.scene.armed().next().is_some(),
+            armed: self
+                .recorder()
+                .is_some_and(|r| r.scene.armed().next().is_some()),
             segments: self.session.timeline().last_segment().is_some(),
             unbound_marker: self.has_unbound_marker(),
         }
@@ -128,6 +130,7 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::EditScene if facts.recorded => Some(AlreadyRecorded),
         Kind::SaveTemplate | Kind::Settings if rolling => Some(NotWhileRecording),
         Kind::SaveTemplate | Kind::Settings if playing => Some(NotWhilePlaying),
+        Kind::SaveTemplate if facts.recorded => Some(AlreadyRecorded),
         _ => None,
     };
     refusal.map_or(Ok(()), Err)
@@ -241,6 +244,15 @@ mod tests {
         assert_eq!(
             check(Kind::EditScene, recording()),
             Err(Unavailable::NotWhileRecording)
+        );
+    }
+
+    #[test]
+    fn templates_save_from_a_session_still_being_set_up() {
+        assert_eq!(check(Kind::SaveTemplate, ready_to_record()), Ok(()));
+        assert_eq!(
+            check(Kind::SaveTemplate, reviewing()),
+            Err(Unavailable::AlreadyRecorded)
         );
     }
 

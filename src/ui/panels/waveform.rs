@@ -8,7 +8,9 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 
 use crate::app::App;
 use crate::level_history::LevelSample;
+use crate::mode::Mode;
 use crate::peak_map::{PeakMap, ReviewPeaks, ScanStatus};
+use crate::recorder::Recorder;
 use crate::ui::widgets::{
     BAND_GREEN, BAND_GREEN_DIM, BAND_RED, BAND_RED_DIM, BAND_YELLOW, BAND_YELLOW_DIM,
     band_thresholds, dim_status, hmmss, linear_to_db_fraction, take_color,
@@ -25,16 +27,16 @@ struct MarkerColumn {
 }
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    match &app.review {
-        Some(review) => draw_review(frame, area, app, &review.peaks),
-        None => draw_live(frame, area, app),
+    match &app.mode {
+        Mode::Review(player) => draw_review(frame, area, app, &player.peaks),
+        Mode::Live(recorder) => draw_live(frame, area, app, recorder),
     }
 }
 
 /// The last few seconds to minutes of input, scrolling, for recording
 /// and level-checking.
-fn draw_live(frame: &mut Frame, area: Rect, app: &App) {
-    let label = match app.mixer.level_history.window_secs() {
+fn draw_live(frame: &mut Frame, area: Rect, app: &App, recorder: &Recorder) {
+    let label = match recorder.level_history.window_secs() {
         s if s < 60 => format!("{}s", s),
         s if s < 3600 => format!("{} min", s / 60),
         s => format!("{} hr", s / 3600),
@@ -50,19 +52,19 @@ fn draw_live(frame: &mut Frame, area: Rect, app: &App) {
     };
 
     let layout = WaveformLayout::new(
-        app.mixer.level_history.window_secs(),
+        recorder.level_history.window_secs(),
         rows.canvas_cols(),
-        app.mixer.input_device.sample_rate().0 as u64,
-        app.mixer.input_device.sample_position(),
+        recorder.input_device.sample_rate().0 as u64,
+        recorder.input_device.sample_position(),
     );
-    let amps = waveform_amps(app.mixer.level_history.samples(), &layout);
+    let amps = waveform_amps(recorder.level_history.samples(), &layout);
     let markers: Vec<MarkerColumn> = app
         .session
         .timeline()
         .markers()
         .iter()
         .filter_map(|m| {
-            let abs = app.transport.relative_to_absolute(m.sample)?;
+            let abs = app.relative_to_absolute(m.sample)?;
             let col = layout.sample_to_column(abs)?;
             let color = app.session.timeline().marker_color_index(m.sample);
             Some(MarkerColumn { col, color })

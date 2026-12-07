@@ -58,7 +58,7 @@ impl ChannelPickerModal {
                 ModalOutcome::Stay
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                let max = app.mixer.scene.channels().len().saturating_sub(1);
+                let max = scene_len(app).saturating_sub(1);
                 if self.cursor < max {
                     self.cursor += 1;
                 }
@@ -108,19 +108,24 @@ impl ChannelPickerModal {
     }
 
     fn focused_channel_index(&self, app: &App) -> Option<u16> {
-        app.mixer.scene.channels().get(self.cursor).map(|c| c.index)
-    }
-
-    fn focused_label(&self, app: &App) -> String {
-        app.mixer
+        app.recorder()?
             .scene
             .channels()
             .get(self.cursor)
+            .map(|c| c.index)
+    }
+
+    fn focused_label(&self, app: &App) -> String {
+        app.recorder()
+            .and_then(|r| r.scene.channels().get(self.cursor))
             .and_then(|c| c.label.clone())
             .unwrap_or_default()
     }
 
     pub fn draw(&self, frame: &mut Frame, app: &App) {
+        let Some(recorder) = app.recorder() else {
+            return;
+        };
         let frame_area = frame.area();
         let outer_width = (CONTENT_WIDTH + MODAL_BORDER_OVERHEAD).min(frame_area.width);
 
@@ -149,17 +154,17 @@ impl ChannelPickerModal {
         // Channel rows interleaved with a dim under-meter separator —
         // breathing room plus a subtle anchor right where adjacent
         // armed meters would otherwise visually merge.
-        let total = app.mixer.scene.channels().len();
+        let total = recorder.scene.channels().len();
         let mut items: Vec<ListItem> = Vec::with_capacity(total * 2);
-        for (i, channel) in app.mixer.scene.channels().iter().enumerate() {
+        for (i, channel) in recorder.scene.channels().iter().enumerate() {
             let focused = i == self.cursor;
             let renaming_input = if focused {
                 self.renaming.as_ref()
             } else {
                 None
             };
-            let level = app.mixer.meters.display_levels()[channel.index as usize];
-            let peak = app.mixer.meters.peak_holds()[channel.index as usize];
+            let level = recorder.meters.display_levels()[channel.index as usize];
+            let peak = recorder.meters.peak_holds()[channel.index as usize];
             items.push(ListItem::new(channel_row(
                 channel,
                 level,
@@ -276,6 +281,10 @@ fn footer_line(renaming: bool) -> Line<'static> {
         spans.extend(key_hint("Esc", "close", Color::Cyan));
     }
     Line::from(spans)
+}
+
+fn scene_len(app: &App) -> usize {
+    app.recorder().map_or(0, |r| r.scene.channels().len())
 }
 
 #[cfg(test)]

@@ -341,13 +341,13 @@ impl TakesModal {
     }
 }
 
-/// Playback only runs from idle, so not while recording or paused.
+/// Only a finished recording plays.
 fn can_play(app: &App) -> bool {
-    !app.transport.is_recording()
+    app.player().is_some()
 }
 
 fn playing_range(app: &App) -> Option<&Range<u64>> {
-    app.transport.playback().map(Playback::range)
+    app.player()?.playback().map(Playback::range)
 }
 
 fn playing_index(rows: &[SegmentRow], playing: Option<&Range<u64>>) -> Option<usize> {

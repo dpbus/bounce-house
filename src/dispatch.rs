@@ -47,7 +47,7 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         Action::Resume => app.resume()?,
         Action::TogglePlayback => app.toggle_playback()?,
         Action::PlaySegment { segment } => app.play_segment(segment)?,
-        Action::StopPlayback => app.transport.stop_playback(),
+        Action::StopPlayback => app.stop_playback(),
         Action::OpenSession(dir) => app.open_session(&dir)?,
         Action::NewSession => app.new_session()?,
         Action::DropMarker => app.drop_marker(),

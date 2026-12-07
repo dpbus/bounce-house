@@ -16,7 +16,7 @@ pub enum Outcome {
 }
 
 pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
-    let action = action_for(app.transport.mode(), key);
+    let action = action_for(app.transport(), key);
     match action.kind().map(|kind| app.check(kind)) {
         Some(Err(why)) => view.flash_refusal(why),
         _ => apply(app, view, action),
@@ -93,7 +93,7 @@ mod tests {
 
     use super::*;
     use crate::availability::Kind;
-    use crate::transport::TransportMode;
+    use crate::mode::TransportMode;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)

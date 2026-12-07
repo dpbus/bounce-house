@@ -2,6 +2,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use crate::app::App;
+use crate::mode::TransportMode;
 use crate::ui::keymap;
 use crate::ui::view::View;
 use crate::ui::widgets::{key_hint, key_hint_when};
@@ -25,7 +26,7 @@ fn left(app: &App, view: &View) -> Line<'static> {
         return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()), "Enter");
     }
     let mut spans = Vec::new();
-    for binding in keymap::footer_bindings(app.transport.mode()) {
+    for binding in keymap::footer_bindings(app.transport()) {
         let available = match binding.action.kind().map(|kind| app.check(kind)) {
             Some(Err(why)) if why.hides() => continue,
             Some(Err(_)) => false,
@@ -46,8 +47,9 @@ fn left(app: &App, view: &View) -> Line<'static> {
 }
 
 fn right(app: &App, view: &View) -> Line<'static> {
-    let quit_actionable =
-        app.transport.is_idle() && !view.confirm_stop_active() && !view.confirm_quit_active();
+    let quit_actionable = app.transport() == TransportMode::Idle
+        && !view.confirm_stop_active()
+        && !view.confirm_quit_active();
     let mut spans = Vec::new();
     spans.extend(key_hint_when(quit_actionable, "Q", "quit  ", Color::Cyan));
     spans.extend(key_hint("?", "help", Color::Cyan));

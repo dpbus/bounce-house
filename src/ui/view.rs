@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::audio::DeviceFault;
 use crate::availability::Unavailable;
 use crate::dispatch::{Action, fire};
-use crate::transport::TransportMode;
+use crate::mode::TransportMode;
 use crate::ui::ChannelStrips;
 use crate::ui::ModalOutcome;
 use crate::ui::footer;
@@ -238,24 +238,17 @@ fn dim_buffer(frame: &mut Frame) {
 }
 
 fn outer_block(app: &App) -> Block<'static> {
-    let (title, color) = match app.transport.mode() {
-        TransportMode::Recording => (
-            format!(" ● Recording — {} ", app.mixer.input_device.name()),
-            Color::Red,
-        ),
-        TransportMode::Paused => (
-            format!(" ⏸ Paused — {} ", app.mixer.input_device.name()),
-            Color::Yellow,
-        ),
-        TransportMode::Playing => {
-            let name = app
-                .review
-                .as_ref()
-                .and_then(|r| r.output.as_ref())
-                .map_or("output", |o| o.name());
-            (format!(" ▶ Playing — {name} "), Color::Green)
-        }
-        TransportMode::Idle => (format!(" {} ", app.mixer.input_device.name()), Color::Cyan),
+    let input = app.recorder().map_or("", |r| r.input_device.name());
+    let output = app
+        .player()
+        .and_then(|p| p.output())
+        .map_or("", |o| o.name());
+    let (title, color) = match app.transport() {
+        TransportMode::Recording => (format!(" ● Recording — {input} "), Color::Red),
+        TransportMode::Paused => (format!(" ⏸ Paused — {input} "), Color::Yellow),
+        TransportMode::Playing => (format!(" ▶ Playing — {output} "), Color::Green),
+        TransportMode::Idle if app.is_reviewing() => (" Review ".to_string(), Color::Cyan),
+        TransportMode::Idle => (format!(" {input} "), Color::Cyan),
     };
     Block::default()
         .title(title)

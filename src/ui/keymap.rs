@@ -1,7 +1,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::availability::Kind;
-use crate::transport::TransportMode;
+use crate::mode::TransportMode;
 
 /// What a key asks for. The key handler carries it out once
 /// `App::check` allows its `Kind`.

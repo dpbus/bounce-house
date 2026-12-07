@@ -19,19 +19,17 @@ enum Strip<'a> {
 }
 
 fn strips(app: &App) -> Vec<Strip<'_>> {
-    if app.is_reviewing() {
-        app.session.tracks().iter().map(Strip::Recorded).collect()
-    } else {
-        app.mixer.scene.armed().map(Strip::Live).collect()
+    match app.recorder() {
+        Some(recorder) => recorder.scene.armed().map(Strip::Live).collect(),
+        None => app.session.tracks().iter().map(Strip::Recorded).collect(),
     }
 }
 
 /// How many strips the panel has to show, for scrolling.
 pub fn strip_count(app: &App) -> usize {
-    if app.is_reviewing() {
-        app.session.tracks().len()
-    } else {
-        app.mixer.scene.armed().count()
+    match app.recorder() {
+        Some(recorder) => recorder.scene.armed().count(),
+        None => app.session.tracks().len(),
     }
 }
 
@@ -92,13 +90,16 @@ impl ChannelStrips {
         let off_left = offset;
         let off_right = strips.len().saturating_sub(end);
 
-        let (title, hint) = if app.is_reviewing() {
-            let title = format!(" Tracks — {} recorded ", strips.len());
-            (title, title_hint(&[("[]", "scroll ")]))
-        } else {
-            let total = app.mixer.input_device.channel_count();
-            let title = format!(" Channels — {}/{} armed ", strips.len(), total);
-            (title, title_hint(&[("C", "select  "), ("[]", "scroll ")]))
+        let (title, hint) = match app.recorder() {
+            Some(recorder) => {
+                let total = recorder.input_device.channel_count();
+                let title = format!(" Channels — {}/{} armed ", strips.len(), total);
+                (title, title_hint(&[("C", "select  "), ("[]", "scroll ")]))
+            }
+            None => {
+                let title = format!(" Tracks — {} recorded ", strips.len());
+                (title, title_hint(&[("[]", "scroll ")]))
+            }
         };
         frame.render_widget(block.title(title).title(hint), area);
 
@@ -148,8 +149,11 @@ fn channel_strip(frame: &mut Frame, area: Rect, channel: &Channel, app: &App) {
     let chunks = strip_chunks(area);
     let i = channel.index as usize;
 
-    let level = app.mixer.meters.display_levels()[i];
-    let peak = app.mixer.meters.peak_holds()[i];
+    let Some(recorder) = app.recorder() else {
+        return;
+    };
+    let level = recorder.meters.display_levels()[i];
+    let peak = recorder.meters.peak_holds()[i];
     let lines = vertical_meter(
         level,
         Some(peak),
