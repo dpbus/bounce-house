@@ -8,6 +8,7 @@ mod level_history;
 mod meters;
 mod mixer;
 mod paths;
+mod peak_map;
 mod playback;
 mod session;
 mod settings;
