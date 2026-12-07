@@ -1,7 +1,7 @@
 use crossterm::event::KeyEvent;
 
-use crate::app::App;
-use crate::dispatch::{Action, fire};
+use crate::app::{App, AppError};
+use crate::dispatch::{Action, dispatch};
 use crate::ui::keymap::{KeyAction, action_for};
 use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
@@ -24,6 +24,13 @@ pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
     Outcome::Continue
 }
 
+/// Carries out `action`, flashing why if it was refused.
+pub(crate) fn send(action: Action, app: &mut App, view: &mut View) {
+    if let Err(AppError::Unavailable(why)) = dispatch(action, app) {
+        view.flash_refusal(why);
+    }
+}
+
 fn open_naming_for_last_segment(app: &App, view: &mut View) {
     let timeline = app.session.timeline();
     if let Some(segment) = timeline.last_segment() {
@@ -34,18 +41,18 @@ fn open_naming_for_last_segment(app: &App, view: &mut View) {
 fn apply(app: &mut App, view: &mut View, action: KeyAction) {
     match action {
         KeyAction::None => {}
-        KeyAction::StartRecording => fire(Action::StartRecording, app),
+        KeyAction::StartRecording => send(Action::StartRecording, app, view),
         KeyAction::OpenConfirmStop => view.open_confirm_stop(),
         KeyAction::OpenConfirmQuit => view.open_confirm_quit(),
-        KeyAction::CycleWaveformWindow => fire(Action::CycleWaveformWindow, app),
-        KeyAction::TogglePlayback => fire(Action::TogglePlayback, app),
-        KeyAction::DropMarker => fire(Action::DropMarker, app),
+        KeyAction::CycleWaveformWindow => send(Action::CycleWaveformWindow, app, view),
+        KeyAction::TogglePlayback => send(Action::TogglePlayback, app, view),
+        KeyAction::DropMarker => send(Action::DropMarker, app, view),
         KeyAction::MarkAndNameTake => {
-            fire(Action::DropMarker, app);
+            send(Action::DropMarker, app, view);
             open_naming_for_last_segment(app, view);
         }
         KeyAction::NameLastSegment => open_naming_for_last_segment(app, view),
-        KeyAction::NewSession => fire(Action::NewSession, app),
+        KeyAction::NewSession => send(Action::NewSession, app, view),
         KeyAction::OpenSessionPicker => {
             view.open_modal(ActiveModal::SessionPicker(SessionPickerModal::new(app)));
         }
@@ -53,9 +60,9 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             let modal = TakesModal::new(app.session.timeline());
             view.open_modal(ActiveModal::Takes(modal));
         }
-        KeyAction::DeleteLastMarker => fire(Action::DeleteLastMarker, app),
-        KeyAction::Pause => fire(Action::Pause, app),
-        KeyAction::Resume => fire(Action::Resume, app),
+        KeyAction::DeleteLastMarker => send(Action::DeleteLastMarker, app, view),
+        KeyAction::Pause => send(Action::Pause, app, view),
+        KeyAction::Resume => send(Action::Resume, app, view),
         KeyAction::OpenChannelPicker => {
             view.open_modal(ActiveModal::ChannelPicker(ChannelPickerModal::new()));
         }

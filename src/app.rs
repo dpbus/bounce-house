@@ -1,12 +1,13 @@
 use std::fmt;
 use std::io;
+use std::ops::Range;
 use std::path::Path;
 
 use chrono::{DateTime, Local};
 
 use uuid::Uuid;
 
-use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo};
+use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo, OpenError, OutputDevice};
 use crate::availability::{Kind, Unavailable};
 use crate::bounce::{BounceEvent, BounceJob, BouncePool};
 use crate::capture::Capture;
@@ -19,6 +20,7 @@ use crate::settings::Settings;
 use crate::template::{self, Template};
 use crate::timeline::{MergeDirection, Take};
 use crate::transport::Transport;
+use crate::units::SampleRate;
 
 pub struct App {
     pub settings: Settings,
@@ -40,6 +42,31 @@ pub struct Review {
     pub peaks: ReviewPeaks,
     /// Opened from the session list rather than recorded just now.
     pub past_session: bool,
+    /// Opened on first play, at the recording's rate.
+    pub output: Option<OutputDevice>,
+}
+
+impl Review {
+    fn new(peaks: ReviewPeaks, past_session: bool) -> Self {
+        Review {
+            peaks,
+            past_session,
+            output: None,
+        }
+    }
+
+    fn output(&mut self, sample_rate: SampleRate) -> Result<&OutputDevice, Unavailable> {
+        let output = match self.output.take() {
+            Some(output) => output,
+            None => OutputDevice::open(sample_rate).map_err(|err| match err {
+                OpenError::NoDevice => Unavailable::NoOutputDevice,
+                OpenError::RateUnsupported => Unavailable::OutputRateUnsupported {
+                    rate: sample_rate.0,
+                },
+            })?,
+        };
+        Ok(self.output.insert(output))
+    }
 }
 
 #[derive(Debug)]
@@ -113,7 +140,12 @@ impl App {
 
     /// Trouble the input or output device has reported since last asked.
     pub fn drain_device_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
-        self.mixer.drain_faults()
+        let output = self
+            .review
+            .iter()
+            .flat_map(|r| &r.output)
+            .flat_map(|o| o.faults().drain());
+        self.mixer.drain_faults().chain(output)
     }
 
     pub fn tick(&mut self) {
@@ -127,16 +159,31 @@ impl App {
         self.mixer.evict_old_history();
     }
 
-    /// Plays one segment, replacing whatever is playing. No-op while
-    /// recording, since playback only runs from idle.
-    pub fn play_segment(&mut self, segment: usize) {
+    /// Plays one segment, replacing whatever is playing.
+    pub fn play_segment(&mut self, segment: usize) -> Result<(), AppError> {
         let Some((start, end)) = self.session.timeline().segments().nth(segment) else {
-            return;
+            return Ok(());
         };
         self.transport.stop_playback();
-        let _ = self
-            .transport
-            .start_playback(&self.session, &self.mixer, start..end);
+        self.play(start..end)
+    }
+
+    /// Stops playback, or plays the whole recording.
+    pub fn toggle_playback(&mut self) -> Result<(), AppError> {
+        if self.transport.is_playing() {
+            self.transport.stop_playback();
+            return Ok(());
+        }
+        self.play(0..self.session.end_sample().unwrap_or(u64::MAX))
+    }
+
+    fn play(&mut self, range: Range<u64>) -> Result<(), AppError> {
+        self.check(Kind::Play)?;
+        let review = self.review.as_mut().ok_or(Unavailable::NothingRecorded)?;
+        let output = review.output(self.session.sample_rate())?;
+        self.transport
+            .start_playback(&self.session, output, range)?;
+        Ok(())
     }
 
     fn stop_finished_playback(&mut self) {
@@ -239,13 +286,13 @@ impl App {
             self.sessions_awaiting_bounces.push(old);
         }
         self.live_since = Local::now();
-        self.review = self.session.has_recording().then(|| Review {
-            peaks: ReviewPeaks::open(
+        self.review = self.session.has_recording().then(|| {
+            let peaks = ReviewPeaks::open(
                 self.session.peak_map_path(),
                 self.session.recording_track_paths(),
                 self.session.sample_rate(),
-            ),
-            past_session,
+            );
+            Review::new(peaks, past_session)
         });
     }
 
@@ -266,10 +313,7 @@ impl App {
                 self.session.sample_rate(),
             ),
         };
-        self.review = Some(Review {
-            peaks,
-            past_session: false,
-        });
+        self.review = Some(Review::new(peaks, false));
     }
 
     pub fn drop_marker(&mut self) {

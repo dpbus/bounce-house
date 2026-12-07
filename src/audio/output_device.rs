@@ -36,17 +36,36 @@ impl ProducerControl {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenError {
+    NoDevice,
+    /// The device can't run at the rate the recording was made at.
+    RateUnsupported,
+}
+
 impl OutputDevice {
-    /// Opens the host's default output device. Independent of the input
-    /// device choice — temporary until the Settings picker grows separate
-    /// input/output selection.
-    pub fn start() -> Option<Self> {
-        let cpal_device = cpal::default_host().default_output_device()?;
+    /// Opens the system's default output at `sample_rate`, so a recording
+    /// plays at its own speed.
+    pub fn open(sample_rate: SampleRate) -> Result<Self, OpenError> {
+        let cpal_device = cpal::default_host()
+            .default_output_device()
+            .ok_or(OpenError::NoDevice)?;
         let name = cpal_device
             .description()
             .map(|d| d.name().to_string())
             .unwrap_or_else(|_| "Unknown".to_string());
-        let output_config: cpal::StreamConfig = cpal_device.default_output_config().ok()?.into();
+        let default_channels = cpal_device
+            .default_output_config()
+            .ok()
+            .map(|c| c.channels());
+        let output_config: cpal::StreamConfig = cpal_device
+            .supported_output_configs()
+            .map_err(|_| OpenError::NoDevice)?
+            .filter(|range| range.sample_format() == cpal::SampleFormat::F32)
+            .filter_map(|range| range.try_with_sample_rate(sample_rate.0))
+            .max_by_key(|config| Some(config.channels()) == default_channels)
+            .ok_or(OpenError::RateUnsupported)?
+            .into();
         let channel_count = output_config.channels;
         let sample_rate = SampleRate(output_config.sample_rate);
 
@@ -64,10 +83,10 @@ impl OutputDevice {
                 on_error,
                 None,
             )
-            .expect("Failed to build output stream");
-        stream.play().expect("Failed to start output stream");
+            .map_err(|_| OpenError::NoDevice)?;
+        stream.play().map_err(|_| OpenError::NoDevice)?;
 
-        Some(OutputDevice {
+        Ok(OutputDevice {
             _stream: stream,
             name,
             channel_count,
@@ -87,11 +106,6 @@ impl OutputDevice {
 
     pub fn channel_count(&self) -> u16 {
         self.channel_count
-    }
-
-    #[allow(dead_code)]
-    pub fn sample_rate(&self) -> SampleRate {
-        self.sample_rate
     }
 
     pub fn attach_producer(&self) -> (rtrb::Producer<f32>, ProducerControl) {

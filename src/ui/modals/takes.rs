@@ -10,6 +10,7 @@ use crate::dispatch::{Action, fire};
 use crate::playback::Playback;
 use crate::timeline::{MergeDirection, MergePlan, Take, Timeline};
 use crate::ui::ModalOutcome;
+use crate::ui::input::send;
 use crate::ui::text_input::TextInput;
 use crate::ui::view::View;
 use crate::ui::widgets::{
@@ -88,21 +89,21 @@ impl TakesModal {
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent, app: &mut App, _view: &mut View) -> ModalOutcome {
+    pub fn handle_key(&mut self, key: KeyEvent, app: &mut App, view: &mut View) -> ModalOutcome {
         match self.mode {
-            Mode::Browse => self.handle_browse_key(key, app),
+            Mode::Browse => self.handle_browse_key(key, app, view),
             Mode::Editing(_) => self.handle_edit_key(key, app),
             Mode::Merging { .. } => self.handle_merge_key(key, app),
         }
     }
 
-    fn handle_browse_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
+    fn handle_browse_key(&mut self, key: KeyEvent, app: &mut App, view: &mut View) -> ModalOutcome {
         let rows = segment_rows(app.session.timeline());
         match key.code {
             KeyCode::Esc | KeyCode::Char('l') | KeyCode::Char('L') => return ModalOutcome::Close,
             KeyCode::Char(' ') if can_play(app) && self.cursor < rows.len() => {
                 let playing = playing_index(&rows, playing_range(app));
-                fire(space_action(self.cursor, playing), app);
+                send(space_action(self.cursor, playing), app, view);
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.cursor = self.cursor.saturating_sub(1);

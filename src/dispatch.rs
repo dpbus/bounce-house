@@ -45,8 +45,8 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         Action::StopRecording => app.stop_recording(),
         Action::Pause => app.pause()?,
         Action::Resume => app.resume()?,
-        Action::TogglePlayback => toggle_playback(app),
-        Action::PlaySegment { segment } => app.play_segment(segment),
+        Action::TogglePlayback => app.toggle_playback()?,
+        Action::PlaySegment { segment } => app.play_segment(segment)?,
         Action::StopPlayback => app.transport.stop_playback(),
         Action::OpenSession(dir) => app.open_session(&dir)?,
         Action::NewSession => app.new_session()?,
@@ -68,15 +68,4 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
 /// doesn't need to know whether the action succeeded.
 pub fn fire(action: Action, app: &mut App) {
     let _ = dispatch(action, app);
-}
-
-fn toggle_playback(app: &mut App) {
-    if app.transport.is_playing() {
-        app.transport.stop_playback();
-        return;
-    }
-    let whole_recording = 0..app.session.end_sample().unwrap_or(u64::MAX);
-    let _ = app
-        .transport
-        .start_playback(&app.session, &app.mixer, whole_recording);
 }

@@ -1,4 +1,4 @@
-use crate::audio::{DeviceFault, DeviceInfo, InputDevice, LevelObservation, OutputDevice};
+use crate::audio::{DeviceFault, DeviceInfo, InputDevice, LevelObservation};
 use crate::channel::Channel;
 use crate::level_history::LevelHistory;
 use crate::meters::Meters;
@@ -7,8 +7,6 @@ use crate::template::Template;
 
 pub struct Mixer {
     pub input_device: InputDevice,
-    /// `None` for input-only devices (debug fakes).
-    pub output_device: Option<OutputDevice>,
     pub levels_consumer: rtrb::Consumer<LevelObservation>,
     pub scene: Scene,
     pub meters: Meters,
@@ -18,12 +16,10 @@ pub struct Mixer {
 impl Mixer {
     pub fn start(info: &DeviceInfo) -> Self {
         let (input_device, levels_consumer) = InputDevice::start(info);
-        let output_device = OutputDevice::start();
         let n = input_device.channel_count() as usize;
         let scene = Scene::blank(input_device.channel_count());
         Mixer {
             input_device,
-            output_device,
             levels_consumer,
             scene,
             meters: Meters::new(n),
@@ -32,8 +28,7 @@ impl Mixer {
     }
 
     pub fn drain_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
-        let output = self.output_device.iter().flat_map(|d| d.faults().drain());
-        self.input_device.faults().drain().chain(output)
+        self.input_device.faults().drain()
     }
 
     pub fn cycle_waveform_window(&mut self) {

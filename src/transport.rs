@@ -1,8 +1,8 @@
 use std::ops::Range;
 
+use crate::audio::OutputDevice;
 use crate::availability::Unavailable;
 use crate::capture::{Capture, Recorded};
-use crate::mixer::Mixer;
 use crate::playback::Playback;
 use crate::session::Session;
 
@@ -109,16 +109,13 @@ impl Transport {
     pub fn start_playback(
         &mut self,
         session: &Session,
-        mixer: &Mixer,
+        output_device: &OutputDevice,
         range: Range<u64>,
     ) -> Result<(), Unavailable> {
         self.ensure_idle()?;
         if !session.has_recording() {
             return Err(Unavailable::NothingRecorded);
         }
-        let Some(output_device) = &mixer.output_device else {
-            return Err(Unavailable::NoOutputDevice);
-        };
         self.state = TransportState::Playing(Playback::start(output_device, session, range));
         Ok(())
     }

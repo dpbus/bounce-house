@@ -249,11 +249,10 @@ fn outer_block(app: &App) -> Block<'static> {
         ),
         TransportMode::Playing => {
             let name = app
-                .mixer
-                .output_device
+                .review
                 .as_ref()
-                .expect("Playing requires output_device")
-                .name();
+                .and_then(|r| r.output.as_ref())
+                .map_or("output", |o| o.name());
             (format!(" ▶ Playing — {name} "), Color::Green)
         }
         TransportMode::Idle => (format!(" {} ", app.mixer.input_device.name()), Color::Cyan),
