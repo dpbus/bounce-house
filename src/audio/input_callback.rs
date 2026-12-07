@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 
 use crate::audio::levels::{LevelObservation, MAX_CHANNELS};
 
@@ -12,9 +12,7 @@ pub(super) enum Command {
         producer: rtrb::Producer<f32>,
         pause_signal: Arc<AtomicBool>,
     },
-    DetachConsumer {
-        ack_tx: Sender<()>,
-    },
+    DetachConsumer,
 }
 
 pub(super) struct ConsumerAttachment {
@@ -45,10 +43,7 @@ impl InputCallback {
                         pause_signal,
                     });
                 }
-                Command::DetachConsumer { ack_tx } => {
-                    self.consumer_attachment = None;
-                    let _ = ack_tx.send(());
-                }
+                Command::DetachConsumer => self.consumer_attachment = None,
             }
         }
     }
@@ -248,10 +243,8 @@ mod tests {
         callback.drain_commands(&cmd_rx);
         assert!(callback.consumer_attachment.is_some());
 
-        let (ack_tx, ack_rx) = mpsc::channel::<()>();
-        cmd_tx.send(Command::DetachConsumer { ack_tx }).unwrap();
+        cmd_tx.send(Command::DetachConsumer).unwrap();
         callback.drain_commands(&cmd_rx);
         assert!(callback.consumer_attachment.is_none());
-        assert!(ack_rx.try_recv().is_ok());
     }
 }

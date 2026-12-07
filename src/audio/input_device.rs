@@ -134,9 +134,10 @@ impl ConsumerControl {
         self.pause_signal.store(false, Ordering::Relaxed);
     }
 
+    /// Doesn't wait: the audio thread drops its end of the ring on its
+    /// next callback, which is how the disk writer knows it has every
+    /// sample.
     pub fn detach(self) {
-        let (ack_tx, ack_rx) = mpsc::channel::<()>();
-        let _ = self.cmd_tx.send(Command::DetachConsumer { ack_tx });
-        let _ = ack_rx.recv();
+        let _ = self.cmd_tx.send(Command::DetachConsumer);
     }
 }

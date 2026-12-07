@@ -12,6 +12,9 @@ use crate::peak_map::{PeakMap, PeakMapBuilder};
 use crate::units::SampleRate;
 
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
+/// How long `finish` waits for the audio thread to let go of the ring
+/// before giving up on it, as when the interface was unplugged.
+const RELEASE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// One output WAV: which interleaved input channel to demux from, and
 /// where to write its samples. Caller decides both — DiskWriter just
@@ -69,11 +72,18 @@ impl DiskWriter {
         self.flushed_samples.clone()
     }
 
-    /// Stops writing, finalizes the WAVs and returns the recording's peak
-    /// map, or `None` if the writer thread died.
+    /// Finalizes the WAVs once the producer is dropped and every sample
+    /// it pushed is written, and returns the recording's peak map, or
+    /// `None` if the writer thread died. A producer still alive after
+    /// `RELEASE_TIMEOUT` is abandoned with whatever it has pushed.
     pub fn finish(mut self) -> Option<PeakMap> {
+        let handle = self.writer_thread.take()?;
+        let deadline = Instant::now() + RELEASE_TIMEOUT;
+        while !handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
         self.stop_signal.store(true, Ordering::Relaxed);
-        self.writer_thread.take()?.join().ok()
+        handle.join().ok()
     }
 }
 
@@ -115,6 +125,9 @@ fn write_to_disk(
     let mut last_flush = Instant::now();
 
     loop {
+        // Read before draining, so nothing pushed before the producer
+        // let go is left behind.
+        let last_pass = consumer.is_abandoned() || stop_signal.load(Ordering::Relaxed);
         while let Ok(sample) = consumer.pop() {
             frame[filled] = sample;
             filled += 1;
@@ -136,7 +149,7 @@ fn write_to_disk(
             last_flush = Instant::now();
         }
 
-        if stop_signal.load(Ordering::Relaxed) {
+        if last_pass {
             break;
         }
         thread::sleep(Duration::from_millis(10));
@@ -215,7 +228,7 @@ mod tests {
                 producer.push(s).unwrap();
             }
         }
-        drain_wait();
+        drop(producer);
         let peak_map = writer.finish().expect("writer thread ran");
 
         assert_eq!(peak_map.peaks(), &[0.3, 0.6]);
@@ -290,5 +303,36 @@ mod tests {
 
         let ch1 = read_wav_samples(&dir.path().join("ch1.wav"));
         assert_eq!(ch1, vec![10.0, 20.0]);
+    }
+
+    #[test]
+    fn finish_writes_everything_pushed_before_the_producer_is_dropped() {
+        let dir = tempdir().unwrap();
+        let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(4096);
+        let outputs = vec![output(0, dir.path().join("ch0.wav"))];
+        let writer = DiskWriter::start(consumer, SampleRate(48000), 1, outputs);
+
+        for i in 0..4000 {
+            producer.push(i as f32).unwrap();
+        }
+        drop(producer);
+        writer.finish().expect("writer thread ran");
+
+        assert_eq!(read_wav_samples(&dir.path().join("ch0.wav")).len(), 4000);
+    }
+
+    #[test]
+    fn finish_gives_up_on_a_producer_that_never_lets_go() {
+        let dir = tempdir().unwrap();
+        let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(64);
+        let outputs = vec![output(0, dir.path().join("ch0.wav"))];
+        let writer = DiskWriter::start(consumer, SampleRate(48000), 1, outputs);
+
+        producer.push(1.0).unwrap();
+        let started = Instant::now();
+        writer.finish().expect("writer thread ran");
+
+        assert!(started.elapsed() < RELEASE_TIMEOUT * 2);
+        assert_eq!(read_wav_samples(&dir.path().join("ch0.wav")), vec![1.0]);
     }
 }
