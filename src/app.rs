@@ -5,6 +5,7 @@ use uuid::Uuid;
 use crate::audio::DeviceInfo;
 use crate::bounce::{BounceJob, BouncePool};
 use crate::mixer::Mixer;
+use crate::playback::Playback;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::template::{self, Template};
@@ -57,9 +58,16 @@ impl App {
 
     pub fn tick(&mut self) {
         self.apply_bounce_events();
+        self.stop_finished_playback();
         let recorded = self.transport.capture().is_some_and(|c| !c.is_paused());
         self.mixer.drain_observations(recorded);
         self.mixer.evict_old_history();
+    }
+
+    fn stop_finished_playback(&mut self) {
+        if self.transport.playback().is_some_and(Playback::is_finished) {
+            self.transport.stop_playback();
+        }
     }
 
     fn apply_bounce_events(&mut self) {

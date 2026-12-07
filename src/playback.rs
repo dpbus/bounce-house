@@ -1,24 +1,36 @@
+use std::ops::Range;
+
 use crate::audio::{OutputDevice, ProducerControl, TrackReader};
 use crate::session::Session;
 
 pub struct Playback {
-    _reader: TrackReader,
+    reader: TrackReader,
     control: Option<ProducerControl>,
+    range: Range<u64>,
 }
 
 impl Playback {
-    pub fn start(output_device: &OutputDevice, session: &Session) -> Self {
+    pub fn start(output_device: &OutputDevice, session: &Session, range: Range<u64>) -> Self {
         let (producer, control) = output_device.attach_producer();
         let reader = TrackReader::start(
             producer,
             output_device.channel_count(),
             session.recording_track_paths(),
-            0..session.end_sample().unwrap_or(u64::MAX),
+            range.clone(),
         );
         Playback {
-            _reader: reader,
+            reader,
             control: Some(control),
+            range,
         }
+    }
+
+    pub fn range(&self) -> &Range<u64> {
+        &self.range
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.reader.is_finished()
     }
 }
 

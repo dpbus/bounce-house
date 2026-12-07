@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::capture::{Capture, CaptureError};
 use crate::mixer::Mixer;
 use crate::playback::Playback;
@@ -75,7 +77,6 @@ impl Transport {
         }
     }
 
-    #[allow(dead_code)]
     pub fn playback(&self) -> Option<&Playback> {
         match &self.state {
             TransportState::Playing(p) => Some(p),
@@ -131,10 +132,12 @@ impl Transport {
         }
     }
 
+    /// Plays `range` of the recording, in recording-relative samples.
     pub fn start_playback(
         &mut self,
         session: &Session,
         mixer: &Mixer,
+        range: Range<u64>,
     ) -> Result<(), PlaybackError> {
         if !self.is_idle() {
             return Err(PlaybackError::NotIdle);
@@ -145,7 +148,7 @@ impl Transport {
         let Some(output_device) = &mixer.output_device else {
             return Err(PlaybackError::NoOutput);
         };
-        self.state = TransportState::Playing(Playback::start(output_device, session));
+        self.state = TransportState::Playing(Playback::start(output_device, session, range));
         Ok(())
     }
 

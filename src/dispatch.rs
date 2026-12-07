@@ -81,5 +81,8 @@ fn toggle_playback(app: &mut App) {
         app.transport.stop_playback();
         return;
     }
-    let _ = app.transport.start_playback(&app.session, &app.mixer);
+    let whole_recording = 0..app.session.end_sample().unwrap_or(u64::MAX);
+    let _ = app
+        .transport
+        .start_playback(&app.session, &app.mixer, whole_recording);
 }
