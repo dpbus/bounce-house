@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::Local;
+use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -17,6 +17,13 @@ use crate::units::SampleRate;
 #[derive(Serialize, Deserialize)]
 pub struct Session {
     pub name: String,
+    /// When the session was started. Sessions saved before this was
+    /// kept get it from their name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_at: Option<DateTime<Local>>,
+    /// The template it was started from, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
     #[serde(skip)]
     files: SessionFiles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,10 +36,13 @@ pub struct Session {
 
 impl Session {
     pub fn new(sample_rate: SampleRate, settings: &Settings) -> Self {
-        let name = Local::now().format("%Y-%m-%d-%H%M%S").to_string();
+        let now = Local::now();
+        let name = now.format(NAME_FORMAT).to_string();
         let files = SessionFiles::new(settings.sessions_dir.join(&name), &name, settings);
         Session {
             name,
+            created_at: Some(now),
+            template: None,
             files,
             tracks: Vec::new(),
             end_sample: None,
@@ -48,6 +58,9 @@ impl Session {
         let mut session: Session =
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         session.files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
+        if session.created_at.is_none() {
+            session.created_at = created_from_name(&session.name);
+        }
         Ok(session)
     }
 
@@ -69,6 +82,20 @@ impl Session {
 
     pub fn sample_rate(&self) -> SampleRate {
         self.timeline.sample_rate()
+    }
+
+    /// Records the template this session starts from.
+    pub fn started_from(mut self, template: Option<&str>) -> Self {
+        self.template = template.map(String::from);
+        self
+    }
+
+    pub fn created_at(&self) -> Option<DateTime<Local>> {
+        self.created_at
+    }
+
+    pub fn template(&self) -> Option<&str> {
+        self.template.as_deref()
     }
 
     pub fn files(&self) -> &SessionFiles {
@@ -264,6 +291,14 @@ impl Session {
             let _ = fs::rename(&tmp, &final_path);
         }
     }
+}
+
+/// Session folders are named for when they were started.
+const NAME_FORMAT: &str = "%Y-%m-%d-%H%M%S";
+
+fn created_from_name(name: &str) -> Option<DateTime<Local>> {
+    let naive = NaiveDateTime::parse_from_str(name, NAME_FORMAT).ok()?;
+    naive.and_local_timezone(Local).earliest()
 }
 
 /// Every saved session under the sessions folder, newest first.
@@ -762,6 +797,39 @@ mod tests {
         session.finish_interrupted_recording();
 
         assert_eq!(session.end_sample(), Some(96_000));
+    }
+
+    #[test]
+    fn when_and_from_what_it_started_survive_a_save() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut saved = populated_session_in(dir.path()).started_from(Some("Full band"));
+        saved.stop_recording(48_000);
+
+        let loaded = Session::load(saved.dir(), &settings).expect("load");
+
+        assert_eq!(loaded.template(), Some("Full band"));
+        assert_eq!(loaded.created_at(), saved.created_at());
+    }
+
+    #[test]
+    fn older_sessions_are_dated_by_their_name() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let saved = saved_session_in(dir.path());
+        let file = saved.files().session_file();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let older: String = text
+            .lines()
+            .filter(|l| !l.starts_with("created_at"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(&file, older).unwrap();
+
+        let loaded = Session::load(saved.dir(), &settings).expect("load");
+
+        let expected = created_from_name(&saved.name).expect("timestamp name");
+        assert_eq!(loaded.created_at(), Some(expected));
     }
 
     #[test]

@@ -12,16 +12,28 @@ use crate::dispatch::{Action, dispatch};
 use crate::session::{self, Session};
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
-use crate::ui::widgets::{dim_status, hmmss, key_hint, modal, session_date_label};
+use crate::ui::widgets::{
+    dim_status, hmmss, key_hint, modal, session_label, truncate_with_ellipsis,
+};
 
 const WHEN_WIDTH: usize = 20;
 const LENGTH_WIDTH: usize = 9;
 const TAKES_WIDTH: usize = 10;
+const TEMPLATE_WIDTH: usize = 14;
 const H_MARGIN: u16 = 4;
 const V_MARGIN: u16 = 2;
-// pointer(2) + when + gap(2) + length + gap(2) + takes + gap(2) + "open"(4)
-const ROW_WIDTH: u16 =
-    2 + WHEN_WIDTH as u16 + 2 + LENGTH_WIDTH as u16 + 2 + TAKES_WIDTH as u16 + 2 + 4;
+// pointer(2) + when + gap(2) + length + gap(2) + takes + gap(2) + template
+// + gap(2) + "open"(4)
+const ROW_WIDTH: u16 = 2
+    + WHEN_WIDTH as u16
+    + 2
+    + LENGTH_WIDTH as u16
+    + 2
+    + TAKES_WIDTH as u16
+    + 2
+    + TEMPLATE_WIDTH as u16
+    + 2
+    + 4;
 const CONTENT_WIDTH: u16 = ROW_WIDTH + H_MARGIN * 2;
 const MAX_VISIBLE_ROWS: u16 = 16;
 // margins + gap + message + hints
@@ -43,6 +55,7 @@ pub struct SessionEntry {
     when: String,
     length: String,
     takes: String,
+    template: String,
 }
 
 impl SessionPickerModal {
@@ -145,7 +158,8 @@ impl From<&Session> for SessionEntry {
         let takes = session.timeline().takes().len();
         Self {
             dir: session.dir().to_path_buf(),
-            when: session_date_label(&session.name),
+            when: truncate_with_ellipsis(&session_label(session), WHEN_WIDTH),
+            template: truncate_with_ellipsis(session.template().unwrap_or(""), TEMPLATE_WIDTH),
             length: session.end_sample().map_or_else(
                 || "unfinished".to_string(),
                 |end| hmmss(session.timeline().secs_at(end)),
@@ -184,6 +198,7 @@ pub fn entry_line(entry: &SessionEntry, focused: bool, is_open: bool) -> Line<'s
         Span::styled(format!("{:<WHEN_WIDTH$}  ", entry.when), when_style),
         Span::styled(format!("{:>LENGTH_WIDTH$}  ", entry.length), dim),
         Span::styled(format!("{:<TAKES_WIDTH$}  ", entry.takes), dim),
+        Span::styled(format!("{:<TEMPLATE_WIDTH$}  ", entry.template), dim),
     ];
     if is_open {
         spans.push(Span::styled("open", Style::default().fg(Color::Green)));

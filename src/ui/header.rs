@@ -3,7 +3,7 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::App;
 use crate::ui::view::View;
-use crate::ui::widgets::{session_date_label, truncate_with_ellipsis};
+use crate::ui::widgets::{session_label, truncate_with_ellipsis};
 
 /// Width reserved for the right column where flash messages render.
 const RIGHT_COL_WIDTH: u16 = 36;
@@ -33,7 +33,7 @@ fn status_line(app: &App) -> Line<'static> {
                     .add_modifier(Modifier::BOLD),
             ));
         }
-        spans.push(Span::raw(session_date_label(&session.name)));
+        spans.push(Span::raw(session_label(session)));
     }
     Line::from(spans)
 }

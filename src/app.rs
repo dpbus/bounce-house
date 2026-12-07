@@ -220,7 +220,8 @@ impl App {
         self.template_offer = None;
         let scene = template.map(|t| t.scene.clone()).unwrap_or_default();
         let recorder = Recorder::start(input, &scene);
-        let session = Session::new(recorder.input_device.sample_rate(), &self.settings);
+        let session = Session::new(recorder.input_device.sample_rate(), &self.settings)
+            .started_from(template.map(|t| t.name.as_str()));
         let origin = template.map(|t| Origin::new(t.clone(), recorder.scene.clone()));
         self.stage = Stage::Deck(Deck {
             session,

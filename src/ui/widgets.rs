@@ -1,10 +1,12 @@
 use std::sync::LazyLock;
 
+use chrono::{DateTime, Local};
 use palette::{FromColor, Oklch, Srgb};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
 use crate::channel::Channel;
+use crate::session::Session;
 use crate::timeline::BounceStatus;
 use crate::ui::text_input::TextInput;
 
@@ -399,10 +401,15 @@ pub fn bounce_status_span(status: BounceStatus, tick: u64) -> Span<'static> {
 
 /// "Thu Dec 3  8:14pm" from a session's timestamp name; the raw name
 /// if it isn't one.
-pub fn session_date_label(name: &str) -> String {
-    chrono::NaiveDateTime::parse_from_str(name, "%Y-%m-%d-%H%M%S")
-        .map(|t| t.format("%a %b %-d  %-I:%M%P").to_string())
-        .unwrap_or_else(|_| name.to_string())
+/// What a session is called on screen: when it was started.
+pub fn session_label(session: &Session) -> String {
+    session
+        .created_at()
+        .map_or_else(|| session.name.clone(), date_label)
+}
+
+pub fn date_label(when: DateTime<Local>) -> String {
+    when.format("%a %b %-d  %-I:%M%P").to_string()
 }
 
 pub fn mmss(secs: u64) -> String {
@@ -506,6 +513,7 @@ pub fn linear_to_db_fraction(level: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     #[test]
     fn hmmss_adds_hours_only_when_needed() {
@@ -690,16 +698,10 @@ mod tests {
     }
 
     #[test]
-    fn session_when_formats_timestamp_names() {
-        assert_eq!(session_date_label("2026-12-03-201400"), "Thu Dec 3  8:14pm");
-        assert_eq!(
-            session_date_label("2026-11-26-090500"),
-            "Thu Nov 26  9:05am"
-        );
-    }
-
-    #[test]
-    fn session_when_falls_back_to_raw_name() {
-        assert_eq!(session_date_label("my-session"), "my-session");
+    fn dates_read_like_a_calendar() {
+        let when = Local.with_ymd_and_hms(2026, 12, 3, 20, 14, 0).unwrap();
+        assert_eq!(date_label(when), "Thu Dec 3  8:14pm");
+        let when = Local.with_ymd_and_hms(2026, 11, 26, 9, 5, 0).unwrap();
+        assert_eq!(date_label(when), "Thu Nov 26  9:05am");
     }
 }
