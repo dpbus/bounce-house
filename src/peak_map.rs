@@ -4,6 +4,10 @@ use std::path::Path;
 
 use crate::units::SampleRate;
 
+mod scan;
+
+pub use scan::{PeakScan, ScanStatus};
+
 /// Resolution of a saved peak map: enough to draw a multi-hour
 /// recording across any terminal width, small enough to keep (40 bytes
 /// a second, under 600 KB for four hours).
