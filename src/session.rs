@@ -17,6 +17,7 @@ use crate::units::SampleRate;
 
 const TRACKS_DIR: &str = "tracks";
 const SESSION_FILE: &str = "session.toml";
+const PEAK_MAP_FILE: &str = "session.peaks";
 
 #[derive(Serialize, Deserialize)]
 pub struct Session {
@@ -110,6 +111,10 @@ impl Session {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn peak_map_path(&self) -> PathBuf {
+        self.dir.join(PEAK_MAP_FILE)
     }
 
     pub fn tracks(&self) -> &[Track] {

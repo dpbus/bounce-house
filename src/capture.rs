@@ -52,6 +52,7 @@ impl Capture {
             input_device.sample_rate(),
             input_device.channel_count(),
             outputs,
+            session.peak_map_path(),
         );
 
         Ok(Self {
