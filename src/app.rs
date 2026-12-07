@@ -18,7 +18,7 @@ use crate::recorder::Recorder;
 use crate::scene::Scene;
 use crate::session::Session;
 use crate::settings::{self, Settings};
-use crate::template::{self, Template};
+use crate::template::{self, Origin, Template};
 use crate::timeline::{MergeDirection, Take};
 
 pub struct App {
@@ -27,6 +27,9 @@ pub struct App {
     /// The input and template the home screen offers next.
     pub last_used: LastUsed,
     pub stage: Stage,
+    /// A template the last session changed, for home to offer to
+    /// update.
+    pub template_offer: Option<Template>,
 }
 
 /// Choosing what to do, or working on one session.
@@ -40,6 +43,11 @@ pub enum Stage {
 pub struct Deck {
     pub session: Session,
     pub mode: Mode,
+    /// The template this session's scene came from, if any.
+    origin: Option<Origin>,
+    /// Set at Stop if the recording used a scene its template doesn't
+    /// have.
+    template_update: Option<Template>,
 }
 
 #[derive(Debug)]
@@ -81,6 +89,7 @@ impl App {
             bouncer: Bouncer::start(),
             last_used,
             stage: Stage::Home,
+            template_offer: None,
         }
     }
 
@@ -208,12 +217,16 @@ impl App {
     /// labelled as `template` says.
     pub fn start_session(&mut self, input: &DeviceInfo, template: Option<&Template>) {
         self.leave_deck();
+        self.template_offer = None;
         let scene = template.map(|t| t.scene.clone()).unwrap_or_default();
         let recorder = Recorder::start(input, &scene);
         let session = Session::new(recorder.input_device.sample_rate(), &self.settings);
+        let origin = template.map(|t| Origin::new(t.clone(), recorder.scene.clone()));
         self.stage = Stage::Deck(Deck {
             session,
             mode: Mode::Live(recorder),
+            origin,
+            template_update: None,
         });
         self.last_used = LastUsed {
             input: Some(input.name().to_string()),
@@ -271,8 +284,14 @@ impl App {
             return Err(Unavailable::NothingRecorded.into());
         }
         self.leave_deck();
+        self.template_offer = None;
         let mode = Mode::Review(Player::open(&session, true));
-        self.stage = Stage::Deck(Deck { session, mode });
+        self.stage = Stage::Deck(Deck {
+            session,
+            mode,
+            origin: None,
+            template_update: None,
+        });
         for take in rebounce {
             self.dispatch_bounce(take);
         }
@@ -291,6 +310,7 @@ impl App {
     fn leave_deck(&mut self) {
         if let Stage::Deck(deck) = std::mem::replace(&mut self.stage, Stage::Home) {
             self.bouncer.park(deck.session);
+            self.template_offer = deck.template_update;
         }
     }
 
@@ -300,9 +320,17 @@ impl App {
         let Stage::Deck(deck) = &mut self.stage else {
             return;
         };
-        let Some(recorded) = deck.mode.recorder_mut().and_then(Recorder::stop) else {
+        let Some(recorder) = deck.mode.recorder_mut() else {
             return;
         };
+        let update = deck
+            .origin
+            .as_ref()
+            .and_then(|o| o.update(&recorder.scene, recorder.input_device.name()));
+        let Some(recorded) = recorder.stop() else {
+            return;
+        };
+        deck.template_update = update;
         let session = &mut deck.session;
         session.stop_recording(recorded.end_sample);
         let player = match recorded.peak_map {
@@ -388,10 +416,25 @@ impl App {
 
     pub fn save_template(&mut self, name: &str) -> Result<(), AppError> {
         self.check(Kind::SaveTemplate)?;
-        let recorder = self.recorder().ok_or(Unavailable::AlreadyRecorded)?;
+        let Stage::Deck(deck) = &mut self.stage else {
+            return Err(Unavailable::NoSession.into());
+        };
+        let recorder = deck.mode.recorder().ok_or(Unavailable::AlreadyRecorded)?;
+        let template = recorder.snapshot_template(name);
         let path = template::path_for_name(&self.settings.templates_dir, name);
-        recorder.snapshot_template(name).save(&path)?;
+        template.save(&path)?;
+        deck.origin = Some(Origin::new(template, recorder.scene.clone()));
         Ok(())
+    }
+
+    /// Saves the template the last session changed, as it changed it.
+    pub fn update_template(&mut self) -> io::Result<Option<String>> {
+        let Some(template) = self.template_offer.take() else {
+            return Ok(None);
+        };
+        let path = template::path_for_name(&self.settings.templates_dir, &template.name);
+        template.save(&path)?;
+        Ok(Some(template.name))
     }
 
     pub fn list_templates(&self) -> Vec<Template> {
@@ -406,8 +449,12 @@ impl App {
     }
 
     pub fn load_template(&mut self, template: &Template) {
-        if let Some(recorder) = self.recorder_mut() {
+        let Stage::Deck(deck) = &mut self.stage else {
+            return;
+        };
+        if let Some(recorder) = deck.mode.recorder_mut() {
             recorder.scene.apply(&template.scene);
+            deck.origin = Some(Origin::new(template.clone(), recorder.scene.clone()));
         }
     }
 

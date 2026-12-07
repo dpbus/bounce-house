@@ -45,6 +45,8 @@ pub struct Home {
     scroll_offset: Cell<usize>,
     message: Option<String>,
     confirm_quit: bool,
+    /// The template the last session changed, while U can update it.
+    offer: Option<String>,
 }
 
 impl Home {
@@ -81,6 +83,7 @@ impl Home {
             scroll_offset: Cell::new(0),
             message,
             confirm_quit: false,
+            offer: app.template_offer.as_ref().map(|t| t.name.clone()),
         }
     }
 
@@ -104,6 +107,7 @@ impl Home {
             KeyCode::Char('t' | 'T') => {
                 self.template = next_template(self.template, self.templates.len());
             }
+            KeyCode::Char('u' | 'U') if self.offer.is_some() => self.update_template(app),
             KeyCode::Enter => self.choose(app),
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => match app.bounces_in_flight() {
                 0 => return Outcome::Quit,
@@ -117,12 +121,30 @@ impl Home {
         Outcome::Continue
     }
 
+    fn update_template(&mut self, app: &mut App) {
+        match app.update_template() {
+            Ok(Some(name)) => {
+                self.message = Some(format!("Updated template \u{201c}{name}\u{201d}"));
+                let selected = self.selected_template().map(|t| t.name.clone());
+                self.templates = app.list_templates();
+                self.template =
+                    selected.and_then(|n| self.templates.iter().position(|t| t.name == n));
+                self.offer = None;
+            }
+            Ok(None) => self.offer = None,
+            Err(_) => self.message = Some("Couldn't save the template".to_string()),
+        }
+    }
+
+    fn selected_template(&self) -> Option<&Template> {
+        self.template.and_then(|i| self.templates.get(i))
+    }
+
     fn choose(&mut self, app: &mut App) {
         if self.cursor == 0 {
             match self.devices.get(self.device) {
                 Some(input) => {
-                    let template = self.template.and_then(|i| self.templates.get(i));
-                    app.start_session(input, template);
+                    app.start_session(input, self.selected_template());
                 }
                 None => self.message = Some("No input device found".to_string()),
             }
@@ -157,7 +179,7 @@ impl Home {
                 Constraint::Length(1),         // tagline
                 Constraint::Length(1),         // decoration
                 Constraint::Length(1),         // spacer
-                Constraint::Length(3),         // new session
+                Constraint::Length(4),         // new session
                 Constraint::Length(1),         // spacer
                 Constraint::Length(1),         // "Recent sessions"
                 Constraint::Min(1),            // session list
@@ -208,17 +230,20 @@ impl Home {
             .get(self.device)
             .map_or_else(|| "no input device found".to_string(), device_label);
         let template = self
-            .template
-            .and_then(|i| self.templates.get(i))
+            .selected_template()
             .map_or_else(|| "none".to_string(), |t| t.name.clone());
-        vec![
+        let mut lines = vec![
             Line::from(vec![
                 Span::styled(pointer, Style::default().fg(Color::Cyan)),
                 Span::styled("New session", title_style),
             ]),
             setting_line("Input", input, "D"),
             setting_line("Template", template, "T"),
-        ]
+        ];
+        if let Some(name) = &self.offer {
+            lines.push(offer_line(name));
+        }
+        lines
     }
 
     fn draw_sessions(&self, frame: &mut Frame, area: Rect) {
@@ -254,6 +279,19 @@ fn setting_line(label: &str, value: String, key: &str) -> Line<'static> {
         Span::raw(format!("{value}  ")),
     ];
     spans.extend(key_hint(key, "change", Color::Cyan));
+    Line::from(spans)
+}
+
+fn offer_line(name: &str) -> Line<'static> {
+    let name = truncate_with_ellipsis(name, 24);
+    let mut spans = vec![
+        Span::raw("    "),
+        Span::styled(
+            format!("Last session changed \u{201c}{name}\u{201d}  "),
+            Style::default().fg(Color::Yellow),
+        ),
+    ];
+    spans.extend(key_hint("U", "update template", Color::Cyan));
     Line::from(spans)
 }
 

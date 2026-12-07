@@ -29,6 +29,29 @@ impl Template {
     }
 }
 
+/// The template a session started from, with the scene it gave this
+/// session's input, to tell whether the session changed it.
+pub struct Origin {
+    pub template: Template,
+    applied: Scene,
+}
+
+impl Origin {
+    pub fn new(template: Template, applied: Scene) -> Self {
+        Origin { template, applied }
+    }
+
+    /// The template rewritten with `scene` from `device_name`, if
+    /// `scene` isn't what the template gave.
+    pub fn update(&self, scene: &Scene, device_name: &str) -> Option<Template> {
+        (*scene != self.applied).then(|| Template {
+            name: self.template.name.clone(),
+            device_name: device_name.to_string(),
+            scene: scene.clone(),
+        })
+    }
+}
+
 pub fn path_for_name(templates_dir: &Path, name: &str) -> PathBuf {
     templates_dir.join(format!("{}.toml", name))
 }
@@ -98,6 +121,26 @@ mod tests {
         assert!(text.contains("[[channels]]"), "got: {text}");
         let parsed: Template = toml::from_str(&text).unwrap();
         assert_eq!(parsed.scene, make("drums").scene);
+    }
+
+    #[test]
+    fn an_unchanged_scene_offers_no_update() {
+        let template = make("band");
+        let origin = Origin::new(template.clone(), template.scene.clone());
+        assert!(origin.update(&template.scene, "Mock Device").is_none());
+    }
+
+    #[test]
+    fn a_changed_scene_offers_the_template_rewritten() {
+        let template = make("band");
+        let origin = Origin::new(template.clone(), template.scene.clone());
+        let mut scene = template.scene.clone();
+        scene.set_label(1, Some("Bass".into()));
+
+        let updated = origin.update(&scene, "Apollo").expect("update");
+        assert_eq!(updated.name, "band");
+        assert_eq!(updated.device_name, "Apollo");
+        assert_eq!(updated.scene, scene);
     }
 
     #[test]
