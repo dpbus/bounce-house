@@ -154,9 +154,8 @@ impl Timeline {
         self.markers.push(Marker { sample });
     }
 
-    /// Whether the last marker exists and isn't part of any take. Shared
-    /// precondition for delete and retroactive name — both act on the
-    /// literal last marker.
+    /// Whether the last marker can be deleted: it isn't the start marker
+    /// and no take starts or ends on it.
     pub fn last_marker_unbound(&self) -> bool {
         if self.markers.len() <= 1 {
             return false;

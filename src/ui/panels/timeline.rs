@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::ops::Range;
 
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
@@ -9,8 +8,7 @@ use crate::timeline::{Take, Timeline};
 use crate::transport::TransportMode;
 use crate::ui::view::View;
 use crate::ui::widgets::{
-    bounce_status_span, dim_status, input_with_cursor, key_hint, mmss, panel, take_color,
-    truncate_with_ellipsis,
+    bounce_status_span, dim_status, mmss, panel, take_color, truncate_with_ellipsis,
 };
 
 /// Until the recording grows past this duration, the panel maps this
@@ -65,7 +63,7 @@ impl TimelineLayout {
 }
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
-    let inner = panel(frame, area, "Timeline", None, naming_hint(view));
+    let inner = panel(frame, area, "Timeline", None, None);
 
     let session = &app.session;
     if !session.has_recording() {
@@ -81,31 +79,20 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
     let timeline = session.timeline();
     let is_recording = app.transport.is_recording();
     let layout = TimelineLayout::new(app.recording_duration_secs().unwrap_or(0), panel_rows);
-    let naming_row = naming_row(view, timeline, &layout);
-    let bottom_row = naming_row.unwrap_or(layout.now_row);
 
     let events = collect_events(timeline, &layout, is_recording);
-    let (placed_events, overflow_boundary) = bump_into_rows(events, bottom_row, timeline, &layout);
+    let (placed_events, overflow_boundary) =
+        bump_into_rows(events, layout.now_row, timeline, &layout);
 
     let mut grid: Vec<Line<'static>> = (0..panel_rows).map(|_| empty_row()).collect();
     render_events(&mut grid, &placed_events, timeline, view.total_ticks);
     fill_take_continuations(&mut grid, &placed_events, timeline, &layout);
-    render_in_progress_segment(
-        &mut grid,
-        view,
-        &placed_events,
-        timeline,
-        &layout,
-        naming_row,
-    );
 
     // Recording-start indicator travels up with the proportional scale
     // and anchors at row 0 past MIN_TIMELINE_SECS. Painted after the
     // continuations so it survives any take block crossing its row.
     let start_row = layout.row_for_sec(0);
-    if naming_row != Some(start_row) {
-        grid[start_row] = recording_start_line(recording_start_color(timeline, view));
-    }
+    grid[start_row] = recording_start_line(recording_start_color(timeline));
 
     // Overflow boundary takes row 0 — its presence means the recording
     // start has scrolled off into the hidden range above.
@@ -121,17 +108,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
     grid[layout.now_row] = now_line(layout.now_sec, since_secs, app.transport.mode());
 
     frame.render_widget(Paragraph::new(grid), inner);
-}
-
-/// Row where the take-name input lives — the trailing marker's row,
-/// capped one above the now line so a freshly-dropped marker can't
-/// collide with the clock.
-fn naming_row(view: &View, timeline: &Timeline, layout: &TimelineLayout) -> Option<usize> {
-    view.take_naming().map(|_| {
-        let trailing_sample = timeline.markers().last().map(|m| m.sample).unwrap_or(0);
-        let trailing_row = layout.row_for_sec(timeline.secs_at(trailing_sample));
-        trailing_row.min(layout.now_row.saturating_sub(1))
-    })
 }
 
 /// Build the chronological list of events: takes anchored at their
@@ -273,69 +249,6 @@ fn fill_take_continuations(
     }
 }
 
-/// While the user is naming a take, fill the in-progress segment with
-/// the next take's color and render the input on the naming row.
-fn render_in_progress_segment(
-    grid: &mut [Line<'static>],
-    view: &View,
-    placed_events: &[PlacedEvent],
-    timeline: &Timeline,
-    layout: &TimelineLayout,
-    naming_row: Option<usize>,
-) {
-    let Some(naming_row) = naming_row else {
-        return;
-    };
-    let color = take_color(timeline.next_take_color() as usize);
-    for r in in_progress_fill_range(placed_events, timeline, layout, naming_row) {
-        grid[r] = continuation_line(color);
-    }
-    if let Some(overlay) = view.take_naming() {
-        let mut spans = vec![Span::styled("▌ ", Style::default().fg(color))];
-        spans.extend(input_with_cursor(overlay.input(), Style::default()));
-        grid[naming_row] = Line::from(spans);
-    }
-}
-
-/// Rows the in-progress block should fill, ending just above the naming
-/// row. Top edge is the previous marker's placed row, but never above
-/// the most recently committed take — markers between the prev marker
-/// and the naming row get overwritten because the in-progress take is
-/// about to absorb that span.
-fn in_progress_fill_range(
-    placed_events: &[PlacedEvent],
-    timeline: &Timeline,
-    layout: &TimelineLayout,
-    naming_row: usize,
-) -> Range<usize> {
-    let prev_sample = second_to_last_marker_sample(timeline);
-    let prev_natural_row = layout.row_for_sec(timeline.secs_at(prev_sample));
-    let prev_placed_row = placed_row_for(placed_events, prev_sample, prev_natural_row);
-    let committed_take_floor = placed_events
-        .iter()
-        .rev()
-        .find_map(|p| match p.event {
-            TimelineEvent::Take { .. } => Some(p.row + 1),
-            _ => None,
-        })
-        .unwrap_or(0);
-    prev_placed_row.max(committed_take_floor)..naming_row
-}
-
-/// Returns the row where `sample` was actually placed (which may have
-/// been bumped from its proportional row), falling back to the natural
-/// row when the sample isn't in the placement list.
-fn placed_row_for(
-    placed_events: &[PlacedEvent],
-    sample: u64,
-    fallback_natural_row: usize,
-) -> usize {
-    placed_events
-        .iter()
-        .find_map(|p| (p.anchor_sample == sample).then_some(p.row))
-        .unwrap_or(fallback_natural_row)
-}
-
 fn empty_row() -> Line<'static> {
     Line::from(Span::styled("│", Style::default().fg(Color::DarkGray)))
 }
@@ -371,28 +284,11 @@ fn marker_line(secs: u64, count: usize) -> Line<'static> {
 }
 
 /// Color for the `0:00` glyph: matches the take that starts at sample
-/// 0 if any, the in-progress take's color while naming one that begins
-/// at recording start, else `None` for a neutral dot.
-fn recording_start_color(timeline: &Timeline, view: &View) -> Option<Color> {
-    if view.take_naming().is_some() && second_to_last_marker_sample(timeline) == 0 {
-        return Some(take_color(timeline.next_take_color() as usize));
-    }
+/// 0 if any, else `None` for a neutral dot.
+fn recording_start_color(timeline: &Timeline) -> Option<Color> {
     timeline
         .marker_color_index(0)
         .map(|i| take_color(i as usize))
-}
-
-/// Sample of the marker before the trailing one — i.e., the start of
-/// the span the user is naming or about to name. Defaults to 0 when
-/// fewer than two markers exist.
-fn second_to_last_marker_sample(timeline: &Timeline) -> u64 {
-    timeline
-        .markers()
-        .iter()
-        .rev()
-        .nth(1)
-        .map(|m| m.sample)
-        .unwrap_or(0)
 }
 
 fn recording_start_line(color: Option<Color>) -> Line<'static> {
@@ -445,16 +341,6 @@ fn now_line(now_sec: u64, since_secs: u64, mode: TransportMode) -> Line<'static>
         Span::raw(" ".repeat(pad)),
         Span::styled(since_text, Style::default().fg(Color::DarkGray)),
     ])
-}
-
-fn naming_hint(view: &View) -> Option<Line<'static>> {
-    view.take_naming().is_some().then(|| {
-        let mut spans = vec![Span::raw(" ")];
-        spans.extend(key_hint("Enter", "save  ", Color::Cyan));
-        spans.extend(key_hint("Esc", "cancel", Color::Cyan));
-        spans.push(Span::raw(" "));
-        Line::from(spans)
-    })
 }
 
 #[cfg(test)]

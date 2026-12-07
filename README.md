@@ -45,16 +45,15 @@ cargo run --release
 | Idle | `R` | Start recording |
 | Idle | `C` | Open channel picker |
 | Idle | `W` | Cycle waveform window (10s / 30s / 1m / 5m / 30m) |
-| Idle (post-stop) | `N` | Name the trailing unbound marker |
+| Idle (post-stop) | `N` | Name or rename the last segment |
 | Idle / Recording / Paused | `L` | List takes: name any segment or rename a take |
 | Idle | `Q` / `Esc` | Quit |
-| Recording | `T` | Drop a marker and name a take |
+| Recording | `T` | Drop a marker and name the take just played (`Esc` skips, keeping the marker) |
 | Recording | `Space` | Drop an unbound marker |
-| Recording | `N` | Name the last unbound marker as a take |
+| Recording | `N` | Name or rename the last segment |
 | Recording | `Backspace` | Delete the trailing unbound marker |
 | Recording | `P` | Pause / resume |
 | Recording | `Esc` | Stop (press again to confirm) |
-| Naming | `Enter` / `Esc` | Save / cancel |
 | Takes list | `↑↓` / `j`/`k` | Move cursor |
 | Takes list | `Enter` | Name or rename the selected segment |
 | Takes list | `M` then `↑`/`↓`, `Enter` | Merge the selected segment into the one above or below |

@@ -13,7 +13,6 @@ use crate::ui::header;
 use crate::ui::input;
 use crate::ui::modals::ActiveModal;
 use crate::ui::panels::{timeline, waveform};
-use crate::ui::take_naming::TakeNaming;
 
 const HEADER_HEIGHT: u16 = 1;
 const WAVEFORM_HEIGHT: u16 = 22;
@@ -26,7 +25,6 @@ const TEMPLATE_FEEDBACK_SECS: i64 = 3;
 /// to draw and key-handling functions.
 pub struct View {
     active_modal: Option<ActiveModal>,
-    take_naming: Option<TakeNaming>,
     confirm_stop: bool,
     confirm_quit: bool,
     last_template_save: Option<Flash<String>>,
@@ -63,7 +61,6 @@ impl View {
     pub fn new() -> Self {
         Self {
             active_modal: None,
-            take_naming: None,
             confirm_stop: false,
             confirm_quit: false,
             last_template_save: None,
@@ -80,14 +77,6 @@ impl View {
 
     pub fn open_modal(&mut self, modal: ActiveModal) {
         self.active_modal = Some(modal);
-    }
-
-    pub fn open_take_naming(&mut self, overlay: TakeNaming) {
-        self.take_naming = Some(overlay);
-    }
-
-    pub fn take_naming(&self) -> Option<&TakeNaming> {
-        self.take_naming.as_ref()
     }
 
     pub fn open_confirm_stop(&mut self) {
@@ -181,13 +170,6 @@ impl View {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, app: &mut App) -> input::Outcome {
-        // Inline overlays take priority over modals and over normal input.
-        if let Some(mut overlay) = self.take_naming.take() {
-            if matches!(overlay.handle_key(key, app), ModalOutcome::Stay) {
-                self.take_naming = Some(overlay);
-            }
-            return input::Outcome::Continue;
-        }
         if self.confirm_stop {
             self.confirm_stop = false;
             if matches!(
@@ -263,24 +245,15 @@ fn outer_block(app: &App) -> Block<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::take_naming::TakeNaming;
 
     #[test]
     fn new_view_has_no_active_overlays() {
         let view = View::new();
         assert!(view.active_modal.is_none());
-        assert!(view.take_naming().is_none());
         assert!(!view.confirm_stop_active());
         assert!(!view.confirm_quit_active());
         assert!(view.recent_template_save().is_none());
         assert!(view.recent_template_load().is_none());
-    }
-
-    #[test]
-    fn open_take_naming_sets_overlay() {
-        let mut view = View::new();
-        view.open_take_naming(TakeNaming::fresh(0));
-        assert!(view.take_naming().is_some());
     }
 
     #[test]

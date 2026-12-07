@@ -18,14 +18,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
 }
 
 fn left(app: &App, view: &View) -> Line<'static> {
-    if view.take_naming().is_some() {
-        return Line::from(Span::styled(
-            "Naming take",
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
     if view.confirm_stop_active() {
         return confirm_overlay_line("Stop recording?");
     }
@@ -33,6 +25,7 @@ fn left(app: &App, view: &View) -> Line<'static> {
         return confirm_overlay_line("Quit?");
     }
     let mut spans = Vec::new();
+    let segments = has_segments(app);
     match app.transport.mode() {
         TransportMode::Recording => {
             let last_unbound = app.has_unbound_marker();
@@ -44,13 +37,8 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 "unmark  ",
                 Color::Cyan,
             ));
-            spans.extend(key_hint_when(last_unbound, "N", "name take  ", Color::Cyan));
-            spans.extend(key_hint_when(
-                has_segments(app),
-                "L",
-                "takes  ",
-                Color::Cyan,
-            ));
+            spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
+            spans.extend(key_hint_when(segments, "L", "takes  ", Color::Cyan));
             spans.extend(key_hint("P", "pause  ", Color::Cyan));
             spans.extend(key_hint("Esc", "stop", Color::Cyan));
         }
@@ -64,13 +52,8 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 "unmark  ",
                 Color::Cyan,
             ));
-            spans.extend(key_hint_when(last_unbound, "N", "name take  ", Color::Cyan));
-            spans.extend(key_hint_when(
-                has_segments(app),
-                "L",
-                "takes  ",
-                Color::Cyan,
-            ));
+            spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
+            spans.extend(key_hint_when(segments, "L", "takes  ", Color::Cyan));
             spans.extend(key_hint("P", "resume  ", Color::Cyan));
             spans.extend(key_hint("Esc", "stop", Color::Cyan));
         }
@@ -87,13 +70,8 @@ fn left(app: &App, view: &View) -> Line<'static> {
                 "play  ",
                 Color::Cyan,
             ));
-            spans.extend(key_hint_when(
-                app.has_unbound_marker(),
-                "N",
-                "name take  ",
-                Color::Cyan,
-            ));
-            spans.extend(key_hint_when(has_segments(app), "L", "takes", Color::Cyan));
+            spans.extend(key_hint_when(segments, "N", "name take  ", Color::Cyan));
+            spans.extend(key_hint_when(segments, "L", "takes", Color::Cyan));
         }
         TransportMode::Playing => {
             spans.extend(key_hint("Space", "stop", Color::Cyan));
@@ -107,10 +85,8 @@ fn has_segments(app: &App) -> bool {
 }
 
 fn right(app: &App, view: &View) -> Line<'static> {
-    let quit_actionable = app.transport.is_idle()
-        && view.take_naming().is_none()
-        && !view.confirm_stop_active()
-        && !view.confirm_quit_active();
+    let quit_actionable =
+        app.transport.is_idle() && !view.confirm_stop_active() && !view.confirm_quit_active();
     let mut spans = Vec::new();
     spans.extend(key_hint_when(quit_actionable, "Q", "quit  ", Color::Cyan));
     spans.extend(key_hint("?", "help", Color::Cyan));

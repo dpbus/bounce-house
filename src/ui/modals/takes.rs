@@ -37,6 +37,9 @@ pub struct TakesModal {
     /// `Cell` so `draw(&self)` can persist the list's scroll position.
     scroll_offset: Cell<usize>,
     mode: Mode,
+    /// Opened by T or N to name one segment: finishing the edit closes
+    /// the list instead of returning to browse.
+    close_after_edit: bool,
 }
 
 enum Mode {
@@ -62,6 +65,24 @@ impl TakesModal {
             cursor: initial_cursor(&segment_rows(timeline)),
             scroll_offset: Cell::new(0),
             mode: Mode::Browse,
+            close_after_edit: false,
+        }
+    }
+
+    /// Opens straight into naming `segment`, for T and N. Enter saves
+    /// and Esc skips; either way the list closes so recording carries
+    /// on. A segment that already has a name is renamed.
+    pub fn naming(timeline: &Timeline, segment: usize) -> Self {
+        let rows = segment_rows(timeline);
+        let current = rows
+            .get(segment)
+            .and_then(|r| r.take)
+            .map_or("", |t| t.name.as_str());
+        Self {
+            cursor: segment,
+            scroll_offset: Cell::new(0),
+            mode: Mode::Editing(TextInput::with_value(current)),
+            close_after_edit: true,
         }
     }
 
@@ -102,7 +123,7 @@ impl TakesModal {
             return ModalOutcome::Stay;
         };
         match key.code {
-            KeyCode::Esc => self.mode = Mode::Browse,
+            KeyCode::Esc => self.finish_edit(),
             KeyCode::Enter => {
                 let action = segment_rows(app.session.timeline())
                     .get(self.cursor)
@@ -110,11 +131,22 @@ impl TakesModal {
                 if let Some(action) = action {
                     fire(action, app);
                 }
-                self.mode = Mode::Browse;
+                self.finish_edit()
             }
-            _ => input.handle_edit_key(key),
+            _ => {
+                input.handle_edit_key(key);
+                ModalOutcome::Stay
+            }
         }
-        ModalOutcome::Stay
+    }
+
+    fn finish_edit(&mut self) -> ModalOutcome {
+        self.mode = Mode::Browse;
+        if self.close_after_edit {
+            ModalOutcome::Close
+        } else {
+            ModalOutcome::Stay
+        }
     }
 
     fn handle_merge_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
@@ -202,6 +234,10 @@ impl TakesModal {
 
         let message = match self.mode {
             Mode::Merging { .. } => merge_message(rows.get(self.cursor), plan.as_ref(), timeline),
+            Mode::Editing(_) if self.close_after_edit => Line::styled(
+                "Name the take you just played",
+                Style::default().fg(Color::Yellow),
+            ),
             _ => Line::default(),
         };
         frame.render_widget(Paragraph::new(message).centered(), chunks[2]);
@@ -241,8 +277,13 @@ impl TakesModal {
                 spans.extend(key_hint("Esc", "close", Color::Cyan));
             }
             Mode::Editing(_) => {
+                let esc = if self.close_after_edit {
+                    "skip"
+                } else {
+                    "cancel"
+                };
                 spans.extend(key_hint("Enter", "save  ", Color::Cyan));
-                spans.extend(key_hint("Esc", "cancel", Color::Cyan));
+                spans.extend(key_hint("Esc", esc, Color::Cyan));
             }
             Mode::Merging { target } => {
                 let can = |t| timeline.plan_merge(self.cursor, t).is_some();
@@ -558,5 +599,43 @@ mod tests {
         let plan = t.plan_merge(0, MergeDirection::Below).unwrap();
         let text = line_text(&merge_message(None, Some(&plan), &t));
         assert_eq!(text, "Removes the marker at 0:01");
+    }
+
+    fn editing_value(modal: &TakesModal) -> Option<&str> {
+        match &modal.mode {
+            Mode::Editing(input) => Some(input.value()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn naming_opens_editing_the_segment() {
+        let t = timeline();
+        let modal = TakesModal::naming(&t, 2);
+        assert_eq!(modal.cursor, 2);
+        assert_eq!(editing_value(&modal), Some(""));
+    }
+
+    #[test]
+    fn naming_a_named_segment_prefills_for_rename() {
+        let t = timeline();
+        let modal = TakesModal::naming(&t, 3);
+        assert_eq!(editing_value(&modal), Some("Chorus"));
+    }
+
+    #[test]
+    fn finishing_a_quick_edit_closes_the_list() {
+        let t = timeline();
+        let mut modal = TakesModal::naming(&t, 2);
+        assert!(matches!(modal.finish_edit(), ModalOutcome::Close));
+    }
+
+    #[test]
+    fn finishing_an_edit_from_browse_stays_open() {
+        let t = timeline();
+        let mut modal = TakesModal::new(&t);
+        modal.mode = Mode::Editing(TextInput::new());
+        assert!(matches!(modal.finish_edit(), ModalOutcome::Stay));
+        assert!(matches!(modal.mode, Mode::Browse));
     }
 }

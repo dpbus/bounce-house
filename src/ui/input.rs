@@ -7,7 +7,6 @@ use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
     SettingsModal, TakesModal,
 };
-use crate::ui::take_naming::TakeNaming;
 use crate::ui::view::View;
 
 pub enum Outcome {
@@ -33,8 +32,8 @@ enum KeyAction {
     CycleWaveformWindow,
     TogglePlayback,
     DropMarker,
-    MarkAndOpenTakeNaming,
-    OpenRetroactiveTakeNaming,
+    MarkAndNameTake,
+    NameLastSegment,
     OpenTakes,
     DeleteLastMarker,
     TogglePause,
@@ -57,8 +56,8 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Esc | Char('r') | Char('R') => KeyAction::OpenConfirmStop,
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
             Char(' ') => KeyAction::DropMarker,
-            Char('t') | Char('T') => KeyAction::MarkAndOpenTakeNaming,
-            Char('n') | Char('N') => KeyAction::OpenRetroactiveTakeNaming,
+            Char('t') | Char('T') => KeyAction::MarkAndNameTake,
+            Char('n') | Char('N') => KeyAction::NameLastSegment,
             Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenTakes
             }
@@ -72,7 +71,7 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
         TransportMode::Paused => match key.code {
             Esc | Char('r') | Char('R') => KeyAction::OpenConfirmStop,
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char('n') | Char('N') => KeyAction::OpenRetroactiveTakeNaming,
+            Char('n') | Char('N') => KeyAction::NameLastSegment,
             Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenTakes
             }
@@ -96,7 +95,7 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char(' ') => KeyAction::TogglePlayback,
             Char('c') | Char('C') => KeyAction::OpenChannelPicker,
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char('n') | Char('N') => KeyAction::OpenRetroactiveTakeNaming,
+            Char('n') | Char('N') => KeyAction::NameLastSegment,
             Char('l') | Char('L') => KeyAction::OpenTakes,
             Char('[') => KeyAction::ScrollStripsLeft,
             Char(']') => KeyAction::ScrollStripsRight,
@@ -112,6 +111,13 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
     }
 }
 
+fn open_naming_for_last_segment(app: &App, view: &mut View) {
+    let timeline = app.session.timeline();
+    if let Some(segment) = timeline.last_segment() {
+        view.open_modal(ActiveModal::Takes(TakesModal::naming(timeline, segment)));
+    }
+}
+
 fn apply(app: &mut App, view: &mut View, action: KeyAction) {
     match action {
         KeyAction::None => {}
@@ -121,19 +127,11 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::CycleWaveformWindow => fire(Action::CycleWaveformWindow, app),
         KeyAction::TogglePlayback => fire(Action::TogglePlayback, app),
         KeyAction::DropMarker => fire(Action::DropMarker, app),
-        KeyAction::MarkAndOpenTakeNaming => {
+        KeyAction::MarkAndNameTake => {
             fire(Action::DropMarker, app);
-            if let Some(segment) = app.session.timeline().last_segment() {
-                view.open_take_naming(TakeNaming::fresh(segment));
-            }
+            open_naming_for_last_segment(app, view);
         }
-        KeyAction::OpenRetroactiveTakeNaming => {
-            if app.has_unbound_marker()
-                && let Some(segment) = app.session.timeline().last_segment()
-            {
-                view.open_take_naming(TakeNaming::retroactive(segment));
-            }
-        }
+        KeyAction::NameLastSegment => open_naming_for_last_segment(app, view),
         KeyAction::OpenTakes => {
             let modal = TakesModal::new(app.session.timeline());
             view.open_modal(ActiveModal::Takes(modal));
@@ -239,10 +237,10 @@ mod tests {
     }
 
     #[test]
-    fn idle_n_opens_retroactive_take_naming() {
+    fn idle_n_names_last_segment() {
         assert_eq!(
             decide_with_state(TransportMode::Idle, key(KeyCode::Char('n'))),
-            KeyAction::OpenRetroactiveTakeNaming
+            KeyAction::NameLastSegment
         );
     }
 
@@ -334,15 +332,15 @@ mod tests {
     fn recording_t_marks_and_names_take() {
         assert_eq!(
             decide_with_state(TransportMode::Recording, key(KeyCode::Char('t'))),
-            KeyAction::MarkAndOpenTakeNaming
+            KeyAction::MarkAndNameTake
         );
     }
 
     #[test]
-    fn recording_n_opens_retroactive_naming() {
+    fn recording_n_names_last_segment() {
         assert_eq!(
             decide_with_state(TransportMode::Recording, key(KeyCode::Char('n'))),
-            KeyAction::OpenRetroactiveTakeNaming
+            KeyAction::NameLastSegment
         );
     }
 
@@ -431,11 +429,11 @@ mod tests {
     }
 
     #[test]
-    fn paused_n_still_opens_retroactive_naming() {
+    fn paused_n_still_names_last_segment() {
         // Naming an existing take is fine while paused.
         assert_eq!(
             decide_with_state(TransportMode::Paused, key(KeyCode::Char('n'))),
-            KeyAction::OpenRetroactiveTakeNaming
+            KeyAction::NameLastSegment
         );
     }
 

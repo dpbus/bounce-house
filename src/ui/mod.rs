@@ -4,7 +4,6 @@ mod header;
 mod input;
 mod modals;
 mod panels;
-mod take_naming;
 mod text_input;
 mod view;
 mod widgets;
