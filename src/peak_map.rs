@@ -1,6 +1,6 @@
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::units::SampleRate;
 
@@ -154,6 +154,44 @@ impl PeakMapBuilder {
     }
 }
 
+/// A finished recording's peak map, either read from its saved file or
+/// still being scanned from its tracks.
+pub enum ReviewPeaks {
+    Saved(PeakMap),
+    Scanning(PeakScan),
+}
+
+impl ReviewPeaks {
+    /// Loads the map saved at `path`, or scans `tracks` (and saves the
+    /// result there) when it's missing or unreadable.
+    pub fn open(path: PathBuf, tracks: Vec<PathBuf>, sample_rate: SampleRate) -> Self {
+        match PeakMap::load(&path) {
+            Ok(peak_map) => Self::Saved(peak_map),
+            Err(_) => Self::Scanning(PeakScan::start(tracks, sample_rate, path)),
+        }
+    }
+
+    pub fn poll(&mut self) {
+        if let Self::Scanning(scan) = self {
+            scan.poll();
+        }
+    }
+
+    pub fn peak_map(&self) -> &PeakMap {
+        match self {
+            Self::Saved(peak_map) => peak_map,
+            Self::Scanning(scan) => scan.peak_map(),
+        }
+    }
+
+    pub fn status(&self) -> ScanStatus {
+        match self {
+            Self::Saved(_) => ScanStatus::Done,
+            Self::Scanning(scan) => scan.status(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +266,72 @@ mod tests {
             let err = PeakMap::load(&path).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         }
+    }
+
+    fn write_wav(path: &Path, samples: &[f32]) -> PathBuf {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: RATE.0,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for &s in samples {
+            writer.write_sample(s).unwrap();
+        }
+        writer.finalize().unwrap();
+        path.to_path_buf()
+    }
+
+    fn wait_until_done(peaks: &mut ReviewPeaks) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while peaks.status() == ScanStatus::Scanning {
+            assert!(std::time::Instant::now() < deadline, "scan never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            peaks.poll();
+        }
+    }
+
+    #[test]
+    fn review_peaks_uses_the_saved_map_when_there_is_one() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.peaks");
+        built(&[0.5; 20]).save(&path).unwrap();
+
+        let peaks = ReviewPeaks::open(path, vec![], RATE);
+
+        assert!(matches!(peaks, ReviewPeaks::Saved(_)));
+        assert_eq!(peaks.status(), ScanStatus::Done);
+        assert_eq!(peaks.peak_map().peaks(), &[0.5, 0.5]);
+    }
+
+    #[test]
+    fn review_peaks_scans_the_tracks_when_nothing_is_saved() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.peaks");
+        let track = write_wav(&dir.path().join("a.wav"), &[0.4; 20]);
+
+        let mut peaks = ReviewPeaks::open(path.clone(), vec![track], RATE);
+        assert!(matches!(peaks, ReviewPeaks::Scanning(_)));
+        wait_until_done(&mut peaks);
+
+        assert_eq!(peaks.status(), ScanStatus::Done);
+        assert_eq!(peaks.peak_map().peaks(), &[0.4, 0.4]);
+        assert!(path.exists(), "next open loads instead of scanning");
+    }
+
+    #[test]
+    fn review_peaks_rescans_over_a_corrupt_save() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.peaks");
+        std::fs::write(&path, b"garbage").unwrap();
+        let track = write_wav(&dir.path().join("a.wav"), &[0.2; 10]);
+
+        let mut peaks = ReviewPeaks::open(path.clone(), vec![track], RATE);
+        wait_until_done(&mut peaks);
+
+        assert_eq!(peaks.peak_map().peaks(), &[0.2]);
+        assert_eq!(PeakMap::load(&path).unwrap().peaks(), &[0.2]);
     }
 
     #[test]

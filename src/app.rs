@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::audio::DeviceInfo;
 use crate::bounce::{BounceJob, BouncePool};
 use crate::mixer::Mixer;
+use crate::peak_map::ReviewPeaks;
 use crate::playback::Playback;
 use crate::session::Session;
 use crate::settings::Settings;
@@ -19,6 +20,9 @@ pub struct App {
     pub mixer: Mixer,
     pub transport: Transport,
     pub bounce_pool: BouncePool,
+    /// The whole recording's waveform once it's finished: after Stop,
+    /// or for a session opened from disk. `None` while live.
+    pub review_peaks: Option<ReviewPeaks>,
 }
 
 #[derive(Debug)]
@@ -47,6 +51,7 @@ impl App {
             mixer: Mixer::start(&info),
             transport: Transport::new(),
             bounce_pool: BouncePool::start(),
+            review_peaks: None,
         }
     }
 
@@ -62,6 +67,9 @@ impl App {
     pub fn tick(&mut self) {
         self.apply_bounce_events();
         self.stop_finished_playback();
+        if let Some(peaks) = &mut self.review_peaks {
+            peaks.poll();
+        }
         let recorded = self.transport.capture().is_some_and(|c| !c.is_paused());
         self.mixer.drain_observations(recorded);
         self.mixer.evict_old_history();
@@ -99,6 +107,7 @@ impl App {
         }
         self.transport
             .start_recording(&mut self.session, &self.mixer)?;
+        self.review_peaks = None;
         Ok(())
     }
 
@@ -121,11 +130,25 @@ impl App {
         for take in self.session.takes_to_rebounce() {
             self.dispatch_bounce(take);
         }
+        self.open_review_peaks();
         Ok(())
     }
 
     pub fn stop_recording(&mut self) {
         self.transport.stop_recording(&mut self.session);
+        self.open_review_peaks();
+    }
+
+    /// The disk writer saves the peak map as recording stops, so after
+    /// Stop this loads it; older sessions get scanned instead.
+    fn open_review_peaks(&mut self) {
+        self.review_peaks = self.session.has_recording().then(|| {
+            ReviewPeaks::open(
+                self.session.peak_map_path(),
+                self.session.recording_track_paths(),
+                self.session.sample_rate(),
+            )
+        });
     }
 
     pub fn drop_marker(&mut self) {
