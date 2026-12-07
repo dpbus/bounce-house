@@ -23,13 +23,17 @@ pub struct App {
     /// The whole recording's waveform once it's finished: after Stop,
     /// or for a session opened from disk. `None` while live.
     pub review_peaks: Option<ReviewPeaks>,
+    /// Sessions swapped out (Ctrl+N, Ctrl+O) while their bounces were
+    /// still running, kept until those finish so the results are saved.
+    sessions_awaiting_bounces: Vec<Session>,
 }
 
 #[derive(Debug)]
 pub enum AppError {
     NothingArmed,
     NotIdle,
-    BouncesInFlight,
+    /// Stop is final: recording again needs a new session (Ctrl+N).
+    AlreadyRecorded,
     SessionUnreadable(io::Error),
 }
 
@@ -52,6 +56,7 @@ impl App {
             transport: Transport::new(),
             bounce_pool: BouncePool::start(),
             review_peaks: None,
+            sessions_awaiting_bounces: Vec::new(),
         }
     }
 
@@ -99,16 +104,21 @@ impl App {
     }
 
     fn apply_bounce_events(&mut self) {
-        let updates = self.bounce_pool.drain_updates();
-        for update in updates {
-            self.session
-                .apply_bounce_event(update.take_id, update.event);
+        for update in self.bounce_pool.drain_updates() {
+            let owner = std::iter::once(&mut self.session)
+                .chain(&mut self.sessions_awaiting_bounces)
+                .find(|s| s.owns_take(update.take_id));
+            if let Some(session) = owner {
+                session.apply_bounce_event(update.take_id, update.event);
+            }
         }
+        self.sessions_awaiting_bounces
+            .retain(Session::has_bounces_in_flight);
     }
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {
         if self.session.has_recording() {
-            self.session = self.session.fork_for_new_recording(&self.settings);
+            return Err(AppError::AlreadyRecorded);
         }
         self.transport
             .start_recording(&mut self.session, &self.mixer)?;
@@ -116,27 +126,62 @@ impl App {
         Ok(())
     }
 
-    /// Replaces the current session with the one saved in `dir`. Refused
-    /// while recording, and while the current session still has bounces
-    /// running, since their results would land in the wrong session.
-    /// Bounces the opened session never finished are restarted.
+    /// Replaces the current session with the one saved in `dir`, for
+    /// review. Refused while recording. Bounces the opened session never
+    /// finished are restarted.
     pub fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
         if self.transport.is_recording() {
             return Err(AppError::NotIdle);
         }
-        if self.session.has_bounces_in_flight() {
-            return Err(AppError::BouncesInFlight);
+        if dir == self.session.dir() {
+            return Ok(());
         }
-        let mut session =
-            Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
-        session.finish_interrupted_recording();
-        self.transport.stop_playback();
-        self.session = session;
-        for take in self.session.takes_to_rebounce() {
-            self.dispatch_bounce(take);
+        if let Some(i) = self
+            .sessions_awaiting_bounces
+            .iter()
+            .position(|s| s.dir() == dir)
+        {
+            // Still bouncing in memory, so carry on with that copy; the
+            // one on disk would restart its bounces.
+            let mut session = self.sessions_awaiting_bounces.swap_remove(i);
+            session.mark_reopened();
+            self.replace_session(session);
+        } else {
+            let mut session =
+                Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
+            session.finish_interrupted_recording();
+            self.replace_session(session);
+            for take in self.session.takes_to_rebounce() {
+                self.dispatch_bounce(take);
+            }
         }
         self.open_review_peaks();
         Ok(())
+    }
+
+    /// Starts a fresh session to record into; a no-op if the current
+    /// one hasn't recorded yet.
+    pub fn new_session(&mut self) -> Result<(), AppError> {
+        if self.transport.is_recording() {
+            return Err(AppError::NotIdle);
+        }
+        if !self.session.has_recording() {
+            return Ok(());
+        }
+        let sample_rate = self.mixer.input_device.sample_rate();
+        self.replace_session(Session::new(sample_rate, &self.settings));
+        self.review_peaks = None;
+        Ok(())
+    }
+
+    /// Swaps in `session`, keeping the old one around until its bounces
+    /// finish.
+    fn replace_session(&mut self, session: Session) {
+        self.transport.stop_playback();
+        let old = std::mem::replace(&mut self.session, session);
+        if old.has_bounces_in_flight() {
+            self.sessions_awaiting_bounces.push(old);
+        }
     }
 
     pub fn stop_recording(&mut self) {

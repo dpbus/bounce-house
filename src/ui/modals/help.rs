@@ -59,6 +59,11 @@ fn body_lines() -> Vec<Line<'static>> {
     blank(&mut lines);
 
     section(&mut lines, "Sessions");
+    entry(
+        &mut lines,
+        "Ctrl+N",
+        "new session (to record again after Stop)",
+    );
     entry(&mut lines, "Ctrl+O", "open a past session");
     blank(&mut lines);
 

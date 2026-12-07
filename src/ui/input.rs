@@ -36,6 +36,7 @@ enum KeyAction {
     NameLastSegment,
     OpenTakes,
     OpenSessionPicker,
+    NewSession,
     DeleteLastMarker,
     TogglePause,
     OpenSaveTemplate,
@@ -47,7 +48,19 @@ enum KeyAction {
 }
 
 fn decide(app: &App, key: KeyEvent) -> KeyAction {
-    decide_with_state(app.transport.mode(), key)
+    gate_recording(
+        decide_with_state(app.transport.mode(), key),
+        app.session.has_recording(),
+    )
+}
+
+/// Stop is final: once a session holds a recording, R does nothing and
+/// Ctrl+N starts the next session.
+fn gate_recording(action: KeyAction, has_recording: bool) -> KeyAction {
+    match action {
+        KeyAction::StartRecording if has_recording => KeyAction::None,
+        action => action,
+    }
 }
 
 fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
@@ -58,7 +71,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
             Char(' ') => KeyAction::DropMarker,
             Char('t') | Char('T') => KeyAction::MarkAndNameTake,
-            Char('n') | Char('N') => KeyAction::NameLastSegment,
+            Char('n') | Char('N') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::NameLastSegment
+            }
             Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenTakes
             }
@@ -72,7 +87,9 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
         TransportMode::Paused => match key.code {
             Esc | Char('r') | Char('R') => KeyAction::OpenConfirmStop,
             Char('w') | Char('W') => KeyAction::CycleWaveformWindow,
-            Char('n') | Char('N') => KeyAction::NameLastSegment,
+            Char('n') | Char('N') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                KeyAction::NameLastSegment
+            }
             Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenTakes
             }
@@ -93,6 +110,7 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenSessionPicker
             }
+            Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::NewSession,
             Char(',') => KeyAction::OpenSettings,
             Char('q') | Char('Q') | Esc => KeyAction::OpenConfirmQuit,
             Char('r') | Char('R') => KeyAction::StartRecording,
@@ -110,6 +128,7 @@ fn decide_with_state(mode: TransportMode, key: KeyEvent) -> KeyAction {
             Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenSessionPicker
             }
+            Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::NewSession,
             Char(' ') | Esc => KeyAction::TogglePlayback,
             Char('l') | Char('L') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 KeyAction::OpenTakes
@@ -142,6 +161,7 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             open_naming_for_last_segment(app, view);
         }
         KeyAction::NameLastSegment => open_naming_for_last_segment(app, view),
+        KeyAction::NewSession => fire(Action::NewSession, app),
         KeyAction::OpenSessionPicker => {
             view.open_modal(ActiveModal::SessionPicker(SessionPickerModal::new(app)));
         }
@@ -239,6 +259,49 @@ mod tests {
             assert_eq!(
                 decide_with_state(mode, ctrl(KeyCode::Char('o'))),
                 KeyAction::OpenSessionPicker,
+                "{mode:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn r_is_ignored_once_the_session_has_a_recording() {
+        assert_eq!(
+            gate_recording(KeyAction::StartRecording, true),
+            KeyAction::None
+        );
+        assert_eq!(
+            gate_recording(KeyAction::StartRecording, false),
+            KeyAction::StartRecording
+        );
+        assert_eq!(
+            gate_recording(KeyAction::OpenTakes, true),
+            KeyAction::OpenTakes
+        );
+    }
+
+    #[test]
+    fn ctrl_n_starts_a_new_session_when_idle_or_playing() {
+        for mode in [TransportMode::Idle, TransportMode::Playing] {
+            assert_eq!(
+                decide_with_state(mode, ctrl(KeyCode::Char('n'))),
+                KeyAction::NewSession,
+                "{mode:?}"
+            );
+        }
+        assert_eq!(
+            decide_with_state(TransportMode::Idle, key(KeyCode::Char('n'))),
+            KeyAction::NameLastSegment,
+            "plain N still names a take"
+        );
+    }
+
+    #[test]
+    fn ctrl_n_does_nothing_while_recording_or_paused() {
+        for mode in [TransportMode::Recording, TransportMode::Paused] {
+            assert_eq!(
+                decide_with_state(mode, ctrl(KeyCode::Char('n'))),
+                KeyAction::None,
                 "{mode:?}"
             );
         }

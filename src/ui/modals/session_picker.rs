@@ -159,9 +159,6 @@ impl From<&Session> for SessionEntry {
 
 fn error_message(err: &DispatchError) -> &'static str {
     match err {
-        DispatchError::App(AppError::BouncesInFlight) => {
-            "Bounces still running, try again in a moment"
-        }
         DispatchError::App(AppError::NotIdle) => "Stop recording first",
         DispatchError::App(AppError::SessionUnreadable(e))
             if e.kind() == io::ErrorKind::InvalidData =>
@@ -171,7 +168,9 @@ fn error_message(err: &DispatchError) -> &'static str {
         DispatchError::App(AppError::SessionUnreadable(_)) | DispatchError::Io => {
             "Couldn't read that session"
         }
-        DispatchError::App(AppError::NothingArmed) => "Couldn't open that session",
+        DispatchError::App(AppError::NothingArmed | AppError::AlreadyRecorded) => {
+            "Couldn't open that session"
+        }
     }
 }
 
@@ -202,9 +201,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn error_message_explains_bounces_in_flight() {
-        let err = DispatchError::App(AppError::BouncesInFlight);
-        assert!(error_message(&err).contains("Bounces still running"));
+    fn error_message_explains_why_it_cant_open() {
+        let err = DispatchError::App(AppError::NotIdle);
+        assert_eq!(error_message(&err), "Stop recording first");
+        assert_eq!(
+            error_message(&DispatchError::Io),
+            "Couldn't read that session"
+        );
     }
 
     #[test]

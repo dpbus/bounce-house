@@ -42,8 +42,9 @@ cargo run --release
 
 | Mode | Key | Action |
 |---|---|---|
-| Idle | `R` | Start recording |
+| Idle | `R` | Start recording (once per session) |
 | Idle | `C` | Open channel picker |
+| Idle / Playing | `Ctrl+N` | Start a new session. Stop is final, so this is how you record again |
 | Idle / Playing | `Ctrl+O` | Open a past session to review its takes |
 | Idle | `W` | Cycle waveform window (10s / 30s / 1m / 5m / 30m) |
 | Idle (post-stop) | `N` | Name or rename the last segment |

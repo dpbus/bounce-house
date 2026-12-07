@@ -58,12 +58,16 @@ fn left(app: &App, view: &View) -> Line<'static> {
             spans.extend(key_hint("Esc", "stop", Color::Cyan));
         }
         TransportMode::Idle => {
-            spans.extend(key_hint_when(
-                app.mixer.armed_channels().next().is_some(),
-                "R",
-                "record  ",
-                Color::Cyan,
-            ));
+            if app.session.has_recording() {
+                spans.extend(key_hint("^N", "new session  ", Color::Cyan));
+            } else {
+                spans.extend(key_hint_when(
+                    app.mixer.armed_channels().next().is_some(),
+                    "R",
+                    "record  ",
+                    Color::Cyan,
+                ));
+            }
             spans.extend(key_hint_when(
                 app.session.has_recording(),
                 "Space",

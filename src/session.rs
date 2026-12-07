@@ -97,8 +97,15 @@ impl Session {
             .collect()
     }
 
-    pub fn fork_for_new_recording(&self, settings: &Settings) -> Self {
-        Self::new(self.sample_rate(), settings)
+    /// Whether bounce events for `take_id` belong to this session,
+    /// including takes merged away while their bounce was running.
+    pub fn owns_take(&self, take_id: Uuid) -> bool {
+        self.timeline.take(take_id).is_some() || self.merged_away_takes.contains(&take_id)
+    }
+
+    /// Marks a session recorded this run as one being looked back at.
+    pub fn mark_reopened(&mut self) {
+        self.reopened = true;
     }
 
     pub fn timeline(&self) -> &Timeline {
@@ -457,47 +464,6 @@ mod tests {
             .map(|m| m.sample)
             .collect();
         assert_eq!(markers, vec![48_000]);
-    }
-
-    #[test]
-    fn fork_for_new_recording_preserves_sample_rate() {
-        let dir = tempdir().unwrap();
-        let settings = settings_in(dir.path());
-        let original = Session::new(SampleRate(96_000), &settings);
-        let forked = original.fork_for_new_recording(&settings);
-        assert_eq!(forked.sample_rate(), SampleRate(96_000));
-    }
-
-    #[test]
-    fn fork_for_new_recording_resets_recording_state() {
-        let dir = tempdir().unwrap();
-        let settings = settings_in(dir.path());
-        let mut original = Session::new(SampleRate(48_000), &settings);
-        let armed = vec![Channel::fixture(0, None, true)];
-        original.start_recording(&armed).expect("armed");
-        original.stop_recording(48_000);
-
-        let forked = original.fork_for_new_recording(&settings);
-        assert!(!forked.has_recording());
-        assert!(forked.end_sample().is_none());
-        assert!(forked.timeline.markers().is_empty());
-        assert!(forked.timeline.takes().is_empty());
-    }
-
-    #[test]
-    fn fork_for_new_recording_produces_distinct_dirs_when_seconds_differ() {
-        // The timestamp-based name uses second resolution. If two forks
-        // happen within the same second they'll collide — that's a real
-        // limitation we accept (users don't fork twice per second).
-        // This test guards the cross-second case.
-        let dir = tempdir().unwrap();
-        let settings = settings_in(dir.path());
-        let original = Session::new(SampleRate(48_000), &settings);
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        let forked = original.fork_for_new_recording(&settings);
-        assert_ne!(original.name, forked.name);
-        assert_ne!(original.dir, forked.dir);
-        assert_ne!(original.bounces_dir, forked.bounces_dir);
     }
 
     #[test]
