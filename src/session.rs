@@ -1,3 +1,5 @@
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use chrono::Local;
@@ -13,6 +15,7 @@ use crate::track::Track;
 use crate::units::SampleRate;
 
 const TRACKS_DIR: &str = "tracks";
+const SESSION_FILE: &str = "session.toml";
 
 #[derive(Serialize, Deserialize)]
 pub struct Session {
@@ -45,6 +48,18 @@ impl Session {
             end_sample: None,
             timeline: Timeline::new(sample_rate),
         }
+    }
+
+    /// Reads the session saved in `dir`. Paths aren't stored in the
+    /// file: `dir` is where it was found, and the bounces folder is
+    /// derived as in `new`.
+    pub fn load(dir: &Path, settings: &Settings) -> io::Result<Self> {
+        let text = fs::read_to_string(dir.join(SESSION_FILE))?;
+        let mut session: Session =
+            toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        session.dir = dir.to_path_buf();
+        session.bounces_dir = settings.bounces_dir.join(&session.name);
+        Ok(session)
     }
 
     pub fn fork_for_new_recording(&self, settings: &Settings) -> Self {
@@ -147,7 +162,7 @@ impl Session {
             &take.name,
             Some(from),
         );
-        if std::fs::rename(from, &to).is_ok() {
+        if fs::rename(from, &to).is_ok() {
             self.timeline.set_bounce_path(take_id, to);
         }
     }
@@ -211,17 +226,34 @@ impl Session {
         if !self.has_recording() {
             return;
         }
-        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = fs::create_dir_all(&self.dir);
         let toml = match toml::to_string_pretty(self) {
             Ok(s) => s,
             Err(_) => return,
         };
-        let final_path = self.dir.join("session.toml");
-        let tmp = self.dir.join("session.toml.tmp");
-        if std::fs::write(&tmp, &toml).is_ok() {
-            let _ = std::fs::rename(&tmp, &final_path);
+        let final_path = self.dir.join(SESSION_FILE);
+        let tmp = final_path.with_extension("toml.tmp");
+        if fs::write(&tmp, &toml).is_ok() {
+            let _ = fs::rename(&tmp, &final_path);
         }
     }
+}
+
+/// Every saved session under the sessions folder, newest first.
+/// Folders without a readable session file are skipped.
+pub fn list(settings: &Settings) -> io::Result<Vec<Session>> {
+    let entries = match fs::read_dir(&settings.sessions_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut sessions: Vec<Session> = entries
+        .flatten()
+        .filter_map(|entry| Session::load(&entry.path(), settings).ok())
+        .collect();
+    // Names are timestamps, so reverse name order is newest first.
+    sessions.sort_by(|a, b| b.name.cmp(&a.name));
+    Ok(sessions)
 }
 
 fn track_filename(channel: &Channel) -> String {
@@ -673,5 +705,89 @@ mod tests {
         assert_eq!(takes.len(), 1);
         assert_ne!(takes[0].id, take_id);
         assert!(takes[0].bounce_path.is_none());
+    }
+
+    /// A stopped session with one take, saved under `dir`.
+    fn saved_session_in(dir: &std::path::Path) -> Session {
+        let mut session = populated_session_in(dir);
+        session.drop_marker(48_000);
+        session.create_take(0, "Verse".into()).expect("take");
+        session.stop_recording(96_000);
+        session
+    }
+
+    #[test]
+    fn load_restores_saved_state_and_derived_paths() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let saved = saved_session_in(dir.path());
+
+        let loaded = Session::load(saved.dir(), &settings).expect("load");
+
+        assert_eq!(loaded.name, saved.name);
+        assert_eq!(loaded.dir(), saved.dir());
+        assert_eq!(loaded.bounces_dir, saved.bounces_dir);
+        assert_eq!(loaded.end_sample(), Some(96_000));
+        assert_eq!(
+            loaded.recording_track_paths(),
+            saved.recording_track_paths()
+        );
+        assert_eq!(loaded.timeline().takes()[0].name, "Verse");
+    }
+
+    #[test]
+    fn load_fails_without_a_session_file() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        assert!(Session::load(dir.path(), &settings).is_err());
+    }
+
+    #[test]
+    fn load_rejects_a_corrupt_session_file() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        std::fs::write(dir.path().join(SESSION_FILE), "not = [valid").unwrap();
+        let err = Session::load(dir.path(), &settings).err().expect("error");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn list_is_empty_when_sessions_folder_is_missing() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        assert!(list(&settings).unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_returns_saved_sessions_newest_first_and_skips_junk() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = saved_session_in(dir.path());
+        let original_dir = session.dir().to_path_buf();
+        for name in [
+            "2026-11-19-195800",
+            "2026-12-03-201400",
+            "2026-11-26-200200",
+        ] {
+            session.name = name.into();
+            session.dir = settings.sessions_dir.join(name);
+            session.persist();
+        }
+        std::fs::remove_dir_all(original_dir).unwrap();
+        std::fs::create_dir_all(settings.sessions_dir.join("not-a-session")).unwrap();
+
+        let names: Vec<_> = list(&settings)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "2026-12-03-201400",
+                "2026-11-26-200200",
+                "2026-11-19-195800"
+            ]
+        );
     }
 }
