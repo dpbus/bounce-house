@@ -1,8 +1,6 @@
 use std::fs::{self, File};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -14,6 +12,7 @@ use mp3lame_encoder::{
 };
 use uuid::Uuid;
 
+use crate::audio::Durable;
 use crate::timeline::Take;
 use crate::units::SampleRate;
 
@@ -36,7 +35,7 @@ pub struct BounceJob {
     pub track_files: Vec<PathBuf>,
     /// `None` if the recording has already stopped (file is finalized,
     /// immediately readable). `Some` while live; bouncer waits on it.
-    pub flushed_samples: Option<Arc<AtomicU64>>,
+    pub durable: Option<Durable>,
 }
 
 pub enum BounceEvent {
@@ -109,10 +108,10 @@ fn worker_loop(jobs: Receiver<BounceJob>, updates: Sender<BounceUpdate>) {
 }
 
 fn wait_until_durable(job: &BounceJob) {
-    let Some(flushed) = &job.flushed_samples else {
+    let Some(durable) = &job.durable else {
         return;
     };
-    while flushed.load(Ordering::Acquire) < job.take.end_sample {
+    while !durable.covers(job.take.end_sample) {
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -439,7 +438,7 @@ mod tests {
             sample_rate: SampleRate(48_000),
             bounces_dir: bounces_dir.clone(),
             track_files: vec![ch0, ch1],
-            flushed_samples: None,
+            durable: None,
         };
 
         let result = bounce_take(&job);
@@ -467,7 +466,7 @@ mod tests {
             sample_rate: SampleRate(48_000),
             bounces_dir: bounces_dir.clone(),
             track_files: vec![ch0],
-            flushed_samples: None,
+            durable: None,
         };
 
         bounce_take(&job).expect("bounce_take should succeed");

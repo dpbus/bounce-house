@@ -24,8 +24,47 @@ pub struct ChannelOutput {
     pub path: PathBuf,
 }
 
+/// How much of a recording is safely on disk. Readers that must not
+/// run ahead of the writer wait on it.
+#[derive(Clone)]
+pub struct Durable(Arc<DurableState>);
+
+struct DurableState {
+    samples: AtomicU64,
+    finished: AtomicBool,
+}
+
+impl Durable {
+    fn new() -> Self {
+        Durable(Arc::new(DurableState {
+            samples: AtomicU64::new(0),
+            finished: AtomicBool::new(false),
+        }))
+    }
+
+    /// True once `sample` is on disk, or once the writer has stopped and
+    /// nothing more is coming, even if it never got that far.
+    pub fn covers(&self, sample: u64) -> bool {
+        self.0.finished.load(Ordering::Acquire) || self.0.samples.load(Ordering::Acquire) >= sample
+    }
+
+    fn publish(&self, samples: u64) {
+        self.0.samples.store(samples, Ordering::Release);
+    }
+}
+
+/// Marks the recording finished when the writer thread ends, including
+/// by panic.
+struct FinishOnDrop(Durable);
+
+impl Drop for FinishOnDrop {
+    fn drop(&mut self) {
+        self.0.0.finished.store(true, Ordering::Release);
+    }
+}
+
 pub struct DiskWriter {
-    flushed_samples: Arc<AtomicU64>,
+    durable: Durable,
     stop_signal: Arc<AtomicBool>,
     writer_thread: Option<JoinHandle<PeakMap>>,
 }
@@ -44,32 +83,33 @@ impl DiskWriter {
         outputs: Vec<ChannelOutput>,
     ) -> Self {
         let stop_signal = Arc::new(AtomicBool::new(false));
-        let flushed_samples = Arc::new(AtomicU64::new(0));
+        let durable = Durable::new();
 
         let writer_thread = {
             let stop_signal = stop_signal.clone();
-            let flushed_samples = flushed_samples.clone();
+            let durable = durable.clone();
             thread::spawn(move || {
+                let _finished = FinishOnDrop(durable.clone());
                 write_to_disk(
                     consumer,
                     sample_rate,
                     total_channel_count,
                     outputs,
                     stop_signal,
-                    flushed_samples,
+                    durable,
                 )
             })
         };
 
         DiskWriter {
-            flushed_samples,
+            durable,
             stop_signal,
             writer_thread: Some(writer_thread),
         }
     }
 
-    pub fn flushed_samples(&self) -> Arc<AtomicU64> {
-        self.flushed_samples.clone()
+    pub fn durable(&self) -> Durable {
+        self.durable.clone()
     }
 
     /// Finalizes the WAVs once the producer is dropped and every sample
@@ -102,7 +142,7 @@ fn write_to_disk(
     total_channel_count: u16,
     outputs: Vec<ChannelOutput>,
     stop_signal: Arc<AtomicBool>,
-    flushed_samples: Arc<AtomicU64>,
+    durable: Durable,
 ) -> PeakMap {
     let total = total_channel_count as usize;
     let spec = WavSpec {
@@ -145,7 +185,7 @@ fn write_to_disk(
         }
 
         if last_flush.elapsed() >= FLUSH_INTERVAL {
-            flush_and_publish(&mut writers, samples_written, &flushed_samples);
+            flush_and_publish(&mut writers, samples_written, &durable);
             last_flush = Instant::now();
         }
 
@@ -155,7 +195,7 @@ fn write_to_disk(
         thread::sleep(Duration::from_millis(10));
     }
 
-    flush_and_publish(&mut writers, samples_written, &flushed_samples);
+    flush_and_publish(&mut writers, samples_written, &durable);
     finalize_writers(writers);
     peak_map.finish()
 }
@@ -163,12 +203,12 @@ fn write_to_disk(
 fn flush_and_publish(
     writers: &mut [WavWriter<BufWriter<File>>],
     samples_written: u64,
-    flushed_samples: &AtomicU64,
+    durable: &Durable,
 ) {
     for w in writers {
         w.flush().expect("Failed to flush WAV writer");
     }
-    flushed_samples.store(samples_written, Ordering::Release);
+    durable.publish(samples_written);
 }
 
 fn open_writers(outputs: &[ChannelOutput], spec: WavSpec) -> Vec<WavWriter<BufWriter<File>>> {
@@ -334,5 +374,17 @@ mod tests {
 
         assert!(started.elapsed() < RELEASE_TIMEOUT * 2);
         assert_eq!(read_wav_samples(&dir.path().join("ch0.wav")), vec![1.0]);
+    }
+
+    #[test]
+    fn durable_covers_everything_once_the_writer_dies() {
+        let dir = tempdir().unwrap();
+        let (_producer, consumer) = rtrb::RingBuffer::<f32>::new(64);
+        let outputs = vec![output(0, dir.path().join("missing").join("ch0.wav"))];
+        let writer = DiskWriter::start(consumer, SampleRate(48000), 1, outputs);
+        let durable = writer.durable();
+
+        assert!(writer.finish().is_none(), "writer can't create its file");
+        assert!(durable.covers(u64::MAX));
     }
 }

@@ -280,7 +280,7 @@ impl App {
             sample_rate: self.session.sample_rate(),
             bounces_dir: self.session.bounces_dir.clone(),
             track_files: self.session.recording_track_paths(),
-            flushed_samples: self.transport.capture().map(|c| c.flushed_samples()),
+            durable: self.transport.capture().map(|c| c.durable()),
         };
         self.bounce_pool.dispatch(job);
     }

@@ -9,7 +9,7 @@ mod output_device;
 mod track_reader;
 
 pub use device_info::DeviceInfo;
-pub use disk_writer::{ChannelOutput, DiskWriter};
+pub use disk_writer::{ChannelOutput, DiskWriter, Durable};
 pub use input_device::{ConsumerControl, InputDevice};
 pub use levels::LevelObservation;
 pub use output_device::{OutputDevice, ProducerControl};

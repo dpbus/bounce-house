@@ -2,7 +2,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::audio::{ChannelOutput, ConsumerControl, DiskWriter, InputDevice};
+use crate::audio::{ChannelOutput, ConsumerControl, DiskWriter, Durable, InputDevice};
 use crate::channel::Channel;
 use crate::peak_map::PeakMap;
 use crate::session::Session;
@@ -110,8 +110,8 @@ impl Capture {
         self.start_sample + rel
     }
 
-    pub fn flushed_samples(&self) -> Arc<AtomicU64> {
-        self.writer.flushed_samples()
+    pub fn durable(&self) -> Durable {
+        self.writer.durable()
     }
 }
 
