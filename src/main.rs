@@ -2,6 +2,7 @@ mod app;
 mod audio;
 mod availability;
 mod bounce;
+mod bouncer;
 mod capture;
 mod channel;
 mod dispatch;

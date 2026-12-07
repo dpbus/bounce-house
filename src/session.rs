@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,10 +33,6 @@ pub struct Session {
     timeline: Timeline,
     #[serde(rename = "track", default)]
     tracks: Vec<Track>,
-    /// Takes merged away this run whose bounces may still be in flight;
-    /// their late Done events mean stale audio to delete.
-    #[serde(skip)]
-    merged_away_takes: HashSet<Uuid>,
 }
 
 impl Session {
@@ -53,7 +48,6 @@ impl Session {
             tracks: Vec::new(),
             end_sample: None,
             timeline: Timeline::new(sample_rate),
-            merged_away_takes: HashSet::new(),
         }
     }
 
@@ -69,23 +63,6 @@ impl Session {
         Ok(session)
     }
 
-    /// Counts merged-away takes whose bounce hasn't reported back, so
-    /// the session outlives them and can delete their audio.
-    pub fn has_bounces_in_flight(&self) -> bool {
-        !self.merged_away_takes.is_empty()
-            || self.timeline.takes().iter().any(Take::has_bounce_in_flight)
-    }
-
-    /// Takes whose MP3 isn't written yet. Merged-away takes don't count:
-    /// their bounce is thrown away.
-    pub fn bounces_in_flight(&self) -> usize {
-        self.timeline
-            .takes()
-            .iter()
-            .filter(|t| t.has_bounce_in_flight())
-            .count()
-    }
-
     /// Takes a session just loaded from disk saved mid-bounce: whatever
     /// was bouncing them ended with the last run. Only meaningful straight
     /// after `load`; on a live session these are still bouncing.
@@ -96,12 +73,6 @@ impl Session {
             .filter(|t| t.has_bounce_in_flight())
             .cloned()
             .collect()
-    }
-
-    /// Whether bounce events for `take_id` belong to this session,
-    /// including takes merged away while their bounce was running.
-    pub fn owns_take(&self, take_id: Uuid) -> bool {
-        self.timeline.take(take_id).is_some() || self.merged_away_takes.contains(&take_id)
     }
 
     pub fn timeline(&self) -> &Timeline {
@@ -178,16 +149,12 @@ impl Session {
     }
 
     /// Merges a segment into its neighbour. Finished bounces of the
-    /// replaced takes are deleted now; in-flight ones are remembered in
-    /// `merged_away_takes` and deleted when they report back.
+    /// replaced takes are deleted; one still running is deleted when it
+    /// arrives, since its take is gone.
     pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
         let merge = self.timeline.merge_segments(source, target)?;
-        for take in &merge.removed {
-            if let Some(path) = &take.bounce_path {
-                let _ = fs::remove_file(path);
-            } else if take.has_bounce_in_flight() {
-                self.merged_away_takes.insert(take.id);
-            }
+        for path in merge.removed.iter().filter_map(|t| t.bounce_path.as_ref()) {
+            let _ = fs::remove_file(path);
         }
         self.persist();
         Some(merge)
@@ -243,12 +210,8 @@ impl Session {
                 self.timeline
                     .set_bounce_status(take_id, BounceStatus::Bouncing);
             }
-            BounceEvent::Done { path } => {
-                self.merged_away_takes.remove(&take_id);
-                self.place_bounce(take_id, &path);
-            }
+            BounceEvent::Done { path } => self.place_bounce(take_id, &path),
             BounceEvent::Failed => {
-                self.merged_away_takes.remove(&take_id);
                 self.timeline
                     .set_bounce_status(take_id, BounceStatus::Failed);
             }
@@ -745,24 +708,6 @@ mod tests {
         assert!(takes[0].bounce_path.is_none());
     }
 
-    #[test]
-    fn merged_away_bounce_counts_as_in_flight_until_it_reports() {
-        let dir = tempdir().unwrap();
-        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
-        session.apply_bounce_event(take_id, BounceEvent::Started);
-        session.drop_marker(96_000);
-        let merged_id = session
-            .merge_segments(1, MergeDirection::Above)
-            .and_then(|m| m.merged)
-            .expect("merged take")
-            .id;
-        session.apply_bounce_event(merged_id, BounceEvent::Failed);
-
-        assert!(session.has_bounces_in_flight(), "old bounce still running");
-        session.apply_bounce_event(take_id, done(&part));
-        assert!(!session.has_bounces_in_flight());
-    }
-
     /// A stopped session with one take, saved under `dir`.
     fn saved_session_in(dir: &std::path::Path) -> Session {
         let mut session = populated_session_in(dir);
@@ -954,29 +899,24 @@ mod tests {
     }
 
     #[test]
-    fn bounces_in_flight_until_done() {
+    fn takes_bouncing_need_a_rebounce_until_done() {
         let dir = tempdir().unwrap();
         let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
-        assert!(session.has_bounces_in_flight());
-        assert_eq!(session.bounces_in_flight(), 1);
         assert_eq!(session.takes_to_rebounce().len(), 1);
 
         session.apply_bounce_event(take_id, BounceEvent::Started);
-        assert!(session.has_bounces_in_flight());
-        assert_eq!(session.bounces_in_flight(), 1);
+        assert_eq!(session.takes_to_rebounce().len(), 1);
 
         session.apply_bounce_event(take_id, done(&part));
-        assert!(!session.has_bounces_in_flight());
-        assert_eq!(session.bounces_in_flight(), 0);
         assert!(session.takes_to_rebounce().is_empty());
     }
 
     #[test]
-    fn failed_bounce_is_not_in_flight() {
+    fn a_failed_bounce_isnt_redone_on_open() {
         let dir = tempdir().unwrap();
         let (mut session, take_id, _) = session_with_bouncing_take(dir.path());
         session.apply_bounce_event(take_id, BounceEvent::Failed);
-        assert!(!session.has_bounces_in_flight());
+        assert!(session.takes_to_rebounce().is_empty());
     }
 
     #[test]

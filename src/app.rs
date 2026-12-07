@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo};
 use crate::availability::{Kind, Unavailable};
-use crate::bounce::{BounceEvent, BounceJob, BouncePool};
+use crate::bouncer::Bouncer;
 use crate::capture::Capture;
 use crate::channel::Channel;
 use crate::mode::{Mode, TransportMode};
@@ -24,14 +24,11 @@ pub struct App {
     pub settings: Settings,
     pub session: Session,
     pub mode: Mode,
-    pub bounce_pool: BouncePool,
+    pub bouncer: Bouncer,
     /// The input every live session records from.
     input: DeviceInfo,
     /// The scene last set up, for the next session's recorder.
     last_scene: Scene,
-    /// Sessions swapped out (Ctrl+N, Ctrl+O) while their bounces were
-    /// still running, kept until those finish so the results are saved.
-    sessions_awaiting_bounces: Vec<Session>,
 }
 
 #[derive(Debug)]
@@ -74,10 +71,9 @@ impl App {
             settings,
             session,
             mode: Mode::Live(Recorder::start(&input, &last_scene)),
-            bounce_pool: BouncePool::start(),
+            bouncer: Bouncer::start(),
             input,
             last_scene,
-            sessions_awaiting_bounces: Vec::new(),
         }
     }
 
@@ -134,7 +130,7 @@ impl App {
     }
 
     pub fn tick(&mut self) {
-        self.apply_bounce_events();
+        self.bouncer.deliver(&mut self.session);
         match &mut self.mode {
             Mode::Live(recorder) => recorder.tick(),
             Mode::Review(player) => player.tick(),
@@ -173,27 +169,7 @@ impl App {
 
     /// Bounces still running for this session and any it left behind.
     pub fn bounces_in_flight(&self) -> usize {
-        std::iter::once(&self.session)
-            .chain(&self.sessions_awaiting_bounces)
-            .map(Session::bounces_in_flight)
-            .sum()
-    }
-
-    fn apply_bounce_events(&mut self) {
-        for update in self.bounce_pool.drain_updates() {
-            let owner = std::iter::once(&mut self.session)
-                .chain(&mut self.sessions_awaiting_bounces)
-                .find(|s| s.owns_take(update.take_id));
-            match (owner, update.event) {
-                (Some(session), event) => session.apply_bounce_event(update.take_id, event),
-                (None, BounceEvent::Done { path }) => {
-                    let _ = std::fs::remove_file(path);
-                }
-                (None, _) => {}
-            }
-        }
-        self.sessions_awaiting_bounces
-            .retain(Session::has_bounces_in_flight);
+        self.bouncer.in_flight()
     }
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {
@@ -227,14 +203,9 @@ impl App {
         if dir == self.session.dir() {
             return Ok(());
         }
-        if let Some(i) = self
-            .sessions_awaiting_bounces
-            .iter()
-            .position(|s| s.dir() == dir)
-        {
+        if let Some(session) = self.bouncer.unpark(dir) {
             // Still bouncing in memory, so carry on with that copy; the
             // one on disk would restart its bounces.
-            let session = self.sessions_awaiting_bounces.swap_remove(i);
             self.replace_session(session, true);
         } else {
             let mut session =
@@ -264,9 +235,7 @@ impl App {
     /// match it, and keeps the old one around until its bounces finish.
     fn replace_session(&mut self, session: Session, past_session: bool) {
         let old = std::mem::replace(&mut self.session, session);
-        if old.has_bounces_in_flight() {
-            self.sessions_awaiting_bounces.push(old);
-        }
+        self.bouncer.park(old);
         if self.session.has_recording() {
             self.remember_scene();
             self.mode = Mode::Review(Player::open(&self.session, past_session));
@@ -333,24 +302,20 @@ impl App {
     /// Merges a segment into its neighbour and bounces the merged take,
     /// if the merge produced one.
     pub fn merge_segments(&mut self, source: usize, target: MergeDirection) {
-        if let Some(take) = self
-            .session
-            .merge_segments(source, target)
-            .and_then(|m| m.merged)
-        {
+        let Some(merge) = self.session.merge_segments(source, target) else {
+            return;
+        };
+        for take in &merge.removed {
+            self.bouncer.discard(take.id);
+        }
+        if let Some(take) = merge.merged {
             self.dispatch_bounce(take);
         }
     }
 
-    fn dispatch_bounce(&self, take: Take) {
-        let job = BounceJob {
-            take,
-            sample_rate: self.session.sample_rate(),
-            bounces_dir: self.session.bounces_dir.clone(),
-            track_files: self.session.recording_track_paths(),
-            durable: self.capture().map(Capture::durable),
-        };
-        self.bounce_pool.dispatch(job);
+    fn dispatch_bounce(&mut self, take: Take) {
+        let durable = self.capture().map(Capture::durable);
+        self.bouncer.submit(&self.session, take, durable);
     }
 
     /// Trims the name; silently no-ops for an empty name or unknown take.
