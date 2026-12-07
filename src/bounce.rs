@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io::{BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -33,10 +33,6 @@ pub struct BounceJob {
     pub take: Take,
     pub sample_rate: SampleRate,
     pub bounces_dir: PathBuf,
-    /// Prepended to the take's filename when present — used in flat
-    /// layouts where multiple sessions share one bounces dir. None for
-    /// nested layouts where `bounces_dir` is already session-specific.
-    pub filename_prefix: Option<String>,
     pub track_files: Vec<PathBuf>,
     /// `None` if the recording has already stopped (file is finalized,
     /// immediately readable). `Some` while live; bouncer waits on it.
@@ -45,13 +41,20 @@ pub struct BounceJob {
 
 pub enum BounceEvent {
     Started,
-    /// `name` is the take name the file was written under, so a rename
-    /// that lands mid-bounce can be reconciled afterwards.
+    /// The finished MP3, still at its temporary path. The session that
+    /// owns the take names it after the take's current name, or deletes
+    /// it if the take is gone.
     Done {
         path: PathBuf,
-        name: String,
     },
     Failed,
+}
+
+/// Where a take's bounce is written until the main thread moves it into
+/// place. Hidden, so a crash mid-bounce never leaves a broken file under
+/// a real take name.
+pub fn part_path(bounces_dir: &Path, take_id: Uuid) -> PathBuf {
+    bounces_dir.join(format!(".{take_id}.mp3.part"))
 }
 
 pub struct BounceUpdate {
@@ -95,10 +98,7 @@ fn worker_loop(jobs: Receiver<BounceJob>, updates: Sender<BounceUpdate>) {
         });
 
         let event = match bounce_take(&job) {
-            Ok(path) => BounceEvent::Done {
-                path,
-                name: job.take.name.clone(),
-            },
+            Ok(path) => BounceEvent::Done { path },
             Err(_) => BounceEvent::Failed,
         };
         let _ = updates.send(BounceUpdate {
@@ -130,16 +130,14 @@ fn bounce_take(job: &BounceJob) -> Result<PathBuf, String> {
 
     let readers = open_track_readers(&job.track_files, job.take.start_sample)?;
     let mut encoder = build_encoder(job.sample_rate)?;
-    let path = crate::paths::unique_mp3_path(
-        &job.bounces_dir,
-        job.filename_prefix.as_deref(),
-        &job.take.name,
-        None,
-    );
+    let path = part_path(&job.bounces_dir, job.take.id);
     let mut out_file =
         File::create(&path).map_err(|e| format!("create {}: {}", path.display(), e))?;
 
-    encode_to_file(readers, total, gain, &mut encoder, &mut out_file)?;
+    if let Err(e) = encode_to_file(readers, total, gain, &mut encoder, &mut out_file) {
+        let _ = fs::remove_file(&path);
+        return Err(e);
+    }
 
     Ok(path)
 }
@@ -440,13 +438,13 @@ mod tests {
             take: fake_take(0, 48_000),
             sample_rate: SampleRate(48_000),
             bounces_dir: bounces_dir.clone(),
-            filename_prefix: None,
             track_files: vec![ch0, ch1],
             flushed_samples: None,
         };
 
         let result = bounce_take(&job);
         let path = result.expect("bounce_take should succeed");
+        assert_eq!(path, part_path(&bounces_dir, job.take.id));
         assert!(path.exists(), "mp3 was not written");
         let size = std::fs::metadata(&path).unwrap().len();
         assert!(size > 0, "mp3 file is empty");
@@ -468,7 +466,6 @@ mod tests {
             take: fake_take(0, 48_000),
             sample_rate: SampleRate(48_000),
             bounces_dir: bounces_dir.clone(),
-            filename_prefix: None,
             track_files: vec![ch0],
             flushed_samples: None,
         };

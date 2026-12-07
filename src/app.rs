@@ -4,7 +4,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::audio::DeviceInfo;
-use crate::bounce::{BounceJob, BouncePool};
+use crate::bounce::{BounceEvent, BounceJob, BouncePool};
 use crate::mixer::Mixer;
 use crate::peak_map::ReviewPeaks;
 use crate::playback::Playback;
@@ -108,8 +108,12 @@ impl App {
             let owner = std::iter::once(&mut self.session)
                 .chain(&mut self.sessions_awaiting_bounces)
                 .find(|s| s.owns_take(update.take_id));
-            if let Some(session) = owner {
-                session.apply_bounce_event(update.take_id, update.event);
+            match (owner, update.event) {
+                (Some(session), event) => session.apply_bounce_event(update.take_id, event),
+                (None, BounceEvent::Done { path }) => {
+                    let _ = std::fs::remove_file(path);
+                }
+                (None, _) => {}
             }
         }
         self.sessions_awaiting_bounces
@@ -246,7 +250,6 @@ impl App {
             take,
             sample_rate: self.session.sample_rate(),
             bounces_dir: self.session.bounces_dir.clone(),
-            filename_prefix: self.session.bounces_filename_prefix.clone(),
             track_files: self.session.recording_track_paths(),
             flushed_samples: self.transport.capture().map(|c| c.flushed_samples()),
         };

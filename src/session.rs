@@ -80,9 +80,11 @@ impl Session {
         self.reopened
     }
 
-    /// Whether any take is still waiting on, or in the middle of, a bounce.
+    /// Counts merged-away takes whose bounce hasn't reported back, so
+    /// the session outlives them and can delete their audio.
     pub fn has_bounces_in_flight(&self) -> bool {
-        self.timeline.takes().iter().any(Take::has_bounce_in_flight)
+        !self.merged_away_takes.is_empty()
+            || self.timeline.takes().iter().any(Take::has_bounce_in_flight)
     }
 
     /// Takes a session just loaded from disk saved mid-bounce: whatever
@@ -182,18 +184,15 @@ impl Session {
     }
 
     /// Merges a segment into its neighbour. Finished bounces of the
-    /// replaced takes are deleted now; in-flight ones are deleted when
-    /// their Done event finds the take gone.
+    /// replaced takes are deleted now; in-flight ones are remembered in
+    /// `merged_away_takes` and deleted when they report back.
     pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
         let merge = self.timeline.merge_segments(source, target)?;
         for take in &merge.removed {
-            match &take.bounce_path {
-                Some(path) => {
-                    let _ = std::fs::remove_file(path);
-                }
-                None => {
-                    self.merged_away_takes.insert(take.id);
-                }
+            if let Some(path) = &take.bounce_path {
+                let _ = fs::remove_file(path);
+            } else if take.has_bounce_in_flight() {
+                self.merged_away_takes.insert(take.id);
             }
         }
         self.persist();
@@ -220,31 +219,42 @@ impl Session {
         }
     }
 
+    /// Moves a finished bounce from its temporary path to one named after
+    /// the take as it is now, so renames during the bounce just work.
+    /// Audio for a take that no longer exists is deleted.
+    fn place_bounce(&mut self, take_id: Uuid, part: &Path) {
+        let Some(take) = self.timeline.take(take_id) else {
+            let _ = fs::remove_file(part);
+            return;
+        };
+        let to = paths::unique_mp3_path(
+            &self.bounces_dir,
+            self.bounces_filename_prefix.as_deref(),
+            &take.name,
+            None,
+        );
+        if fs::rename(part, &to).is_ok() {
+            self.timeline.set_bounce_path(take_id, to);
+            self.timeline.set_bounce_status(take_id, BounceStatus::Done);
+        } else {
+            let _ = fs::remove_file(part);
+            self.timeline
+                .set_bounce_status(take_id, BounceStatus::Failed);
+        }
+    }
+
     pub fn apply_bounce_event(&mut self, take_id: Uuid, event: BounceEvent) {
         match event {
             BounceEvent::Started => {
                 self.timeline
                     .set_bounce_status(take_id, BounceStatus::Bouncing);
             }
-            BounceEvent::Done { path, name } => {
-                if self.merged_away_takes.remove(&take_id) {
-                    // Merged away mid-bounce, so this audio is stale.
-                    let _ = std::fs::remove_file(&path);
-                    return;
-                }
-                if self.timeline.take(take_id).is_none() {
-                    // Belongs to another session; leave its file alone.
-                    return;
-                }
-                self.timeline.set_bounce_path(take_id, path);
-                self.timeline.set_bounce_status(take_id, BounceStatus::Done);
-                let renamed_mid_bounce =
-                    self.timeline.take(take_id).is_some_and(|t| t.name != name);
-                if renamed_mid_bounce {
-                    self.sync_bounce_filename(take_id);
-                }
+            BounceEvent::Done { path } => {
+                self.merged_away_takes.remove(&take_id);
+                self.place_bounce(take_id, &path);
             }
             BounceEvent::Failed => {
+                self.merged_away_takes.remove(&take_id);
                 self.timeline
                     .set_bounce_status(take_id, BounceStatus::Failed);
             }
@@ -576,7 +586,6 @@ mod tests {
             take_id,
             BounceEvent::Done {
                 path: PathBuf::from("/tmp/v.mp3"),
-                name: "Verse".into(),
             },
         );
         assert!(toml.exists(), "apply_bounce_event(Done) should write");
@@ -601,16 +610,16 @@ mod tests {
         assert!(toml.exists(), "stop_recording should write");
     }
 
-    /// A recording with one "Verse" take whose bounce has been written
-    /// to a real file in the session's bounces dir.
-    fn session_with_bounced_take(dir: &std::path::Path) -> (Session, Uuid, PathBuf) {
+    /// A recording with one "Verse" take, and the MP3 its bounce has
+    /// just written to the temporary path.
+    fn session_with_bouncing_take(dir: &std::path::Path) -> (Session, Uuid, PathBuf) {
         let mut session = populated_session_in(dir);
         session.drop_marker(48_000);
         let take_id = session.create_take(0, "Verse".into()).expect("take").id;
         std::fs::create_dir_all(&session.bounces_dir).unwrap();
-        let path = session.bounces_dir.join("Verse.mp3");
-        std::fs::write(&path, b"mp3").unwrap();
-        (session, take_id, path)
+        let part = crate::bounce::part_path(&session.bounces_dir, take_id);
+        std::fs::write(&part, b"mp3").unwrap();
+        (session, take_id, part)
     }
 
     fn bounce_path_of(session: &Session, take_id: Uuid) -> PathBuf {
@@ -623,20 +632,52 @@ mod tests {
             .unwrap()
     }
 
+    fn done(path: &Path) -> BounceEvent {
+        BounceEvent::Done {
+            path: path.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn done_moves_bounce_to_the_take_name() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+
+        session.apply_bounce_event(take_id, done(&part));
+
+        let path = bounce_path_of(&session, take_id);
+        assert_eq!(path, session.bounces_dir.join("Verse.mp3"));
+        assert!(path.exists());
+        assert!(!part.exists());
+        let take = session.timeline().take(take_id).unwrap();
+        assert_eq!(take.bounce_status, BounceStatus::Done);
+    }
+
+    #[test]
+    fn done_never_overwrites_another_bounce() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        let existing = session.bounces_dir.join("Verse.mp3");
+        std::fs::write(&existing, b"other").unwrap();
+
+        session.apply_bounce_event(take_id, done(&part));
+
+        assert_eq!(
+            bounce_path_of(&session, take_id),
+            session.bounces_dir.join("Verse-2.mp3")
+        );
+        assert_eq!(std::fs::read(&existing).unwrap(), b"other");
+    }
+
     #[test]
     fn rename_to_the_same_filename_keeps_the_bounce_name() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path: path.clone(),
-                name: "Verse".into(),
-            },
-        );
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, done(&part));
+        let before = bounce_path_of(&session, take_id);
 
         assert!(session.rename_take(take_id, "Verse ".into()));
-        assert_eq!(bounce_path_of(&session, take_id), path);
+        assert_eq!(bounce_path_of(&session, take_id), before);
 
         assert!(session.rename_take(take_id, "VERSE".into()));
         let after = bounce_path_of(&session, take_id);
@@ -647,14 +688,9 @@ mod tests {
     #[test]
     fn rename_take_moves_finished_bounce() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, old_path) = session_with_bounced_take(dir.path());
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path: old_path.clone(),
-                name: "Verse".into(),
-            },
-        );
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, done(&part));
+        let old_path = bounce_path_of(&session, take_id);
 
         assert!(session.rename_take(take_id, "Chorus".into()));
 
@@ -665,55 +701,26 @@ mod tests {
     }
 
     #[test]
-    fn rename_during_bounce_moves_file_when_done_lands() {
+    fn rename_during_bounce_names_the_file_when_done_lands() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, old_path) = session_with_bounced_take(dir.path());
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
         session.apply_bounce_event(take_id, BounceEvent::Started);
 
         assert!(session.rename_take(take_id, "Chorus".into()));
-        assert!(old_path.exists(), "in-flight bounce must not be touched");
+        session.apply_bounce_event(take_id, done(&part));
 
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path: old_path.clone(),
-                name: "Verse".into(),
-            },
-        );
-
-        let new_path = bounce_path_of(&session, take_id);
-        assert_eq!(new_path, session.bounces_dir.join("Chorus.mp3"));
-        assert!(new_path.exists());
-        assert!(!old_path.exists());
-    }
-
-    #[test]
-    fn done_without_rename_leaves_file_in_place() {
-        let dir = tempdir().unwrap();
-        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path: path.clone(),
-                name: "Verse".into(),
-            },
-        );
-
-        assert_eq!(bounce_path_of(&session, take_id), path);
+        let path = bounce_path_of(&session, take_id);
+        assert_eq!(path, session.bounces_dir.join("Chorus.mp3"));
         assert!(path.exists());
+        assert!(!session.bounces_dir.join("Verse.mp3").exists());
     }
 
     #[test]
     fn merge_deletes_finished_bounce_of_replaced_take() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path: path.clone(),
-                name: "Verse".into(),
-            },
-        );
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, done(&part));
+        let path = bounce_path_of(&session, take_id);
         session.drop_marker(96_000);
 
         let merged = session
@@ -729,26 +736,37 @@ mod tests {
     #[test]
     fn done_for_merged_away_take_deletes_stale_file() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
         session.apply_bounce_event(take_id, BounceEvent::Started);
         session.drop_marker(96_000);
-
         session.merge_segments(1, MergeDirection::Above);
-        assert!(path.exists(), "in-flight bounce must not be touched");
 
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path: path.clone(),
-                name: "Verse".into(),
-            },
-        );
+        session.apply_bounce_event(take_id, done(&part));
 
-        assert!(!path.exists(), "stale bounce should be deleted on Done");
+        assert!(!part.exists(), "stale bounce should be deleted on Done");
+        assert!(!session.bounces_dir.join("Verse.mp3").exists());
         let takes = session.timeline().takes();
         assert_eq!(takes.len(), 1);
         assert_ne!(takes[0].id, take_id);
         assert!(takes[0].bounce_path.is_none());
+    }
+
+    #[test]
+    fn merged_away_bounce_counts_as_in_flight_until_it_reports() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, BounceEvent::Started);
+        session.drop_marker(96_000);
+        let merged_id = session
+            .merge_segments(1, MergeDirection::Above)
+            .and_then(|m| m.merged)
+            .expect("merged take")
+            .id;
+        session.apply_bounce_event(merged_id, BounceEvent::Failed);
+
+        assert!(session.has_bounces_in_flight(), "old bounce still running");
+        session.apply_bounce_event(take_id, done(&part));
+        assert!(!session.has_bounces_in_flight());
     }
 
     /// A stopped session with one take, saved under `dir`.
@@ -934,39 +952,26 @@ mod tests {
     }
 
     #[test]
-    fn done_for_another_sessions_take_leaves_its_file() {
+    fn done_for_an_unknown_take_deletes_its_temporary_file() {
         let dir = tempdir().unwrap();
-        let (mut session, _, path) = session_with_bounced_take(dir.path());
-        let stranger = Uuid::new_v4();
+        let (mut session, _, part) = session_with_bouncing_take(dir.path());
 
-        session.apply_bounce_event(
-            stranger,
-            BounceEvent::Done {
-                path: path.clone(),
-                name: "Verse".into(),
-            },
-        );
+        session.apply_bounce_event(Uuid::new_v4(), done(&part));
 
-        assert!(path.exists(), "only merged-away takes' files are deleted");
+        assert!(!part.exists());
     }
 
     #[test]
     fn bounces_in_flight_until_done() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, path) = session_with_bounced_take(dir.path());
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
         assert!(session.has_bounces_in_flight());
         assert_eq!(session.takes_to_rebounce().len(), 1);
 
         session.apply_bounce_event(take_id, BounceEvent::Started);
         assert!(session.has_bounces_in_flight());
 
-        session.apply_bounce_event(
-            take_id,
-            BounceEvent::Done {
-                path,
-                name: "Verse".into(),
-            },
-        );
+        session.apply_bounce_event(take_id, done(&part));
         assert!(!session.has_bounces_in_flight());
         assert!(session.takes_to_rebounce().is_empty());
     }
@@ -974,7 +979,7 @@ mod tests {
     #[test]
     fn failed_bounce_is_not_in_flight() {
         let dir = tempdir().unwrap();
-        let (mut session, take_id, _) = session_with_bounced_take(dir.path());
+        let (mut session, take_id, _) = session_with_bouncing_take(dir.path());
         session.apply_bounce_event(take_id, BounceEvent::Failed);
         assert!(!session.has_bounces_in_flight());
     }
