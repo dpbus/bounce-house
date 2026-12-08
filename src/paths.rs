@@ -26,6 +26,62 @@ pub fn expand_home_dir(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// What Tab can do with a folder path typed so far.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Completion {
+    /// Nothing in that folder starts with what's typed.
+    None,
+    /// One folder matched: the full path to it, ending in `/`.
+    One(String),
+    /// Several matched: the path extended as far as they all agree,
+    /// and their names.
+    Many { typed: String, names: Vec<String> },
+}
+
+/// Completes the last part of `typed` against the folders next to it,
+/// like a shell does. Hidden folders only match a part starting `.`.
+pub fn complete_folder(typed: &str) -> Completion {
+    if typed == "~" {
+        return Completion::One("~/".to_string());
+    }
+    let (head, part) = typed
+        .rsplit_once('/')
+        .map_or(("", typed), |(head, part)| (&typed[..head.len() + 1], part));
+    let parent = if head.is_empty() {
+        PathBuf::from(".")
+    } else {
+        expand_home_dir(head)
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return Completion::None;
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(part) && (part.starts_with('.') || !name.starts_with('.')))
+        .collect();
+    names.sort();
+    match names.as_slice() {
+        [] => Completion::None,
+        [name] => Completion::One(format!("{head}{name}/")),
+        [first, rest @ ..] => {
+            let shared = rest.iter().fold(first.as_str(), |shared, name| {
+                let end = shared
+                    .char_indices()
+                    .zip(name.chars())
+                    .find(|((_, a), b)| a != b)
+                    .map_or(shared.len().min(name.len()), |((i, _), _)| i);
+                &shared[..end]
+            });
+            Completion::Many {
+                typed: format!("{head}{shared}"),
+                names,
+            }
+        }
+    }
+}
+
 /// Picks an unused MP3 path in `dir`. Sanitizes `name`, then appends
 /// `-2`, `-3`, ... until the path doesn't exist on disk.
 /// `own` is a file the caller is renaming: its path counts as free,
@@ -69,6 +125,60 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn folders(names: &[&str]) -> tempfile::TempDir {
+        let dir = tempdir().unwrap();
+        for name in names {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(dir.path().join("Music.txt"), b"").unwrap();
+        dir
+    }
+
+    fn typed(dir: &tempfile::TempDir, rest: &str) -> String {
+        format!("{}/{rest}", dir.path().display())
+    }
+
+    #[test]
+    fn complete_folder_fills_in_a_single_match_and_opens_it() {
+        let dir = folders(&["Music", "Documents"]);
+        assert_eq!(
+            complete_folder(&typed(&dir, "Mu")),
+            Completion::One(typed(&dir, "Music/"))
+        );
+    }
+
+    #[test]
+    fn complete_folder_goes_as_far_as_several_matches_agree() {
+        let dir = folders(&["Sessions", "Sessions-old", "Bounces"]);
+        assert_eq!(
+            complete_folder(&typed(&dir, "S")),
+            Completion::Many {
+                typed: typed(&dir, "Sessions"),
+                names: vec!["Sessions".into(), "Sessions-old".into()],
+            }
+        );
+    }
+
+    #[test]
+    fn complete_folder_skips_files_and_hidden_folders_unless_asked() {
+        let dir = folders(&[".cache", "code"]);
+        assert_eq!(
+            complete_folder(&typed(&dir, "")),
+            Completion::One(typed(&dir, "code/"))
+        );
+        assert_eq!(
+            complete_folder(&typed(&dir, ".")),
+            Completion::One(typed(&dir, ".cache/"))
+        );
+        assert_eq!(complete_folder(&typed(&dir, "Music.")), Completion::None);
+    }
+
+    #[test]
+    fn complete_folder_finds_nothing_in_a_missing_folder() {
+        assert_eq!(complete_folder("/no/such/place/x"), Completion::None);
+        assert_eq!(complete_folder("~"), Completion::One("~/".into()));
+    }
 
     #[test]
     fn filename_safe_passes_through_alphanumerics_dash_underscore() {
