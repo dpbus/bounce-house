@@ -169,6 +169,19 @@ impl Session {
         Some(take)
     }
 
+    /// Removes the take and deletes its MP3. A bounce still running is
+    /// deleted when it arrives, since its take is gone.
+    pub fn delete_take(&mut self, take_id: Uuid) -> bool {
+        let Some(take) = self.timeline.delete_take(take_id) else {
+            return false;
+        };
+        if let Some(path) = &take.bounce_path {
+            let _ = fs::remove_file(path);
+        }
+        self.persist();
+        true
+    }
+
     /// Renames the take, and its MP3 if the bounce has finished. A bounce
     /// still in flight gets its file renamed when its Done event lands.
     pub fn rename_take(&mut self, take_id: Uuid, name: String) -> bool {
@@ -563,6 +576,11 @@ mod tests {
         std::fs::remove_file(&toml).unwrap();
         session.stop_recording(96_000);
         assert!(toml.exists(), "stop_recording should write");
+
+        let remaining = session.timeline().takes()[0].id;
+        std::fs::remove_file(&toml).unwrap();
+        session.delete_take(remaining);
+        assert!(toml.exists(), "delete_take should write");
     }
 
     /// A recording with one "Verse" take, and the MP3 its bounce has
@@ -692,6 +710,22 @@ mod tests {
         assert!(!path.exists(), "stale bounce should be deleted");
         assert_eq!(merged.name, "Verse");
         assert_eq!(merged.end_sample, 96_000);
+    }
+
+    #[test]
+    fn delete_take_unnames_the_segment_and_deletes_its_mp3() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, done(&part));
+        let path = bounce_path_of(&session, take_id);
+        let markers = session.timeline().markers().len();
+
+        assert!(session.delete_take(take_id));
+
+        assert!(session.timeline().takes().is_empty());
+        assert_eq!(session.timeline().markers().len(), markers);
+        assert!(!path.exists(), "its MP3 should be deleted");
+        assert!(!session.delete_take(take_id));
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub enum Action {
         take_id: Uuid,
         name: String,
     },
+    DeleteTake {
+        take_id: Uuid,
+    },
     MergeSegments {
         source: SegmentId,
         target: MergeDirection,
@@ -57,6 +60,7 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         Action::DeleteMarker => app.delete_marker()?,
         Action::CreateTake { segment, name } => app.create_take(segment, &name),
         Action::RenameTake { take_id, name } => app.rename_take(take_id, &name),
+        Action::DeleteTake { take_id } => app.delete_take(take_id),
         Action::MergeSegments { source, target } => app.merge_segments(source, target),
         Action::SaveTemplate(name) => app.save_template(&name)?,
         Action::LoadTemplate(template) => app.load_template(&template),

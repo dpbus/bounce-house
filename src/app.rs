@@ -459,6 +459,12 @@ impl App {
     }
 
     /// Trims the name; silently no-ops for an empty name or unknown take.
+    pub fn delete_take(&mut self, take_id: Uuid) {
+        if let Stage::Deck(deck) = &mut self.stage {
+            deck.session.delete_take(take_id);
+        }
+    }
+
     pub fn rename_take(&mut self, take_id: Uuid, name: &str) {
         let Some(name) = normalized_take_name(name) else {
             return;

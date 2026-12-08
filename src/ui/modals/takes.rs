@@ -20,7 +20,7 @@ use crate::ui::widgets::{
 
 /// Fits "112:30 – 115:02", long enough for a multi-hour practice.
 const SPAN_WIDTH: usize = 15;
-const NAME_WIDTH: usize = 28;
+const NAME_WIDTH: usize = 40;
 /// Take names quoted in the merge message line.
 const MESSAGE_NAME_WIDTH: usize = 14;
 const H_MARGIN: u16 = 4;
@@ -53,6 +53,8 @@ enum Mode {
     Merging {
         target: Option<MergeDirection>,
     },
+    /// Asking before deleting the cursor's take and its MP3.
+    ConfirmingDelete,
 }
 
 /// A segment and the take naming it, if any.
@@ -94,6 +96,7 @@ impl TakesModal {
             Mode::Browse => self.handle_browse_key(key, app, view),
             Mode::Editing(_) => self.handle_edit_key(key, app),
             Mode::Merging { .. } => self.handle_merge_key(key, app),
+            Mode::ConfirmingDelete => self.handle_delete_key(key, app),
         }
     }
 
@@ -124,8 +127,27 @@ impl TakesModal {
             KeyCode::Char('m') | KeyCode::Char('M') if rows.len() > 1 => {
                 self.mode = Mode::Merging { target: None };
             }
+            KeyCode::Backspace if rows.get(self.cursor).is_some_and(|r| r.take.is_some()) => {
+                self.mode = Mode::ConfirmingDelete;
+            }
             _ => {}
         }
+        ModalOutcome::Stay
+    }
+
+    fn handle_delete_key(&mut self, key: KeyEvent, app: &mut App) -> ModalOutcome {
+        if key.code == KeyCode::Enter {
+            let take_id = app.session().and_then(|s| {
+                segment_rows(s.timeline())
+                    .get(self.cursor)
+                    .and_then(|r| r.take)
+                    .map(|t| t.id)
+            });
+            if let Some(take_id) = take_id {
+                fire(Action::DeleteTake { take_id }, app);
+            }
+        }
+        self.mode = Mode::Browse;
         ModalOutcome::Stay
     }
 
@@ -267,6 +289,15 @@ impl TakesModal {
 
         let message = match self.mode {
             Mode::Merging { .. } => merge_message(rows.get(self.cursor), plan.as_ref(), timeline),
+            Mode::ConfirmingDelete => Line::styled(
+                format!(
+                    "Delete {} and its MP3?",
+                    rows.get(self.cursor)
+                        .and_then(|r| r.take)
+                        .map_or_else(String::new, |t| quoted(&t.name))
+                ),
+                Style::default().fg(Color::Yellow),
+            ),
             Mode::Editing(_) if self.close_after_edit => Line::styled(
                 "Name the take you just played",
                 Style::default().fg(Color::Yellow),
@@ -328,6 +359,7 @@ impl TakesModal {
                 ));
                 spans.extend(key_hint("Enter", enter, Color::Cyan));
                 spans.extend(key_hint_when(rows.len() > 1, "M", "merge  ", Color::Cyan));
+                spans.extend(key_hint_when(focused_is_take, "⌫", "delete  ", Color::Cyan));
                 spans.extend(key_hint("Esc", "close", Color::Cyan));
             }
             Mode::Editing(_) => {
@@ -360,6 +392,10 @@ impl TakesModal {
                     Color::Cyan,
                 ));
                 spans.extend(key_hint("Esc", "cancel", Color::Cyan));
+            }
+            Mode::ConfirmingDelete => {
+                spans.extend(key_hint("Enter", "delete  ", Color::Cyan));
+                spans.extend(key_hint("any other key", "keep", Color::DarkGray));
             }
         }
         Line::from(spans)
