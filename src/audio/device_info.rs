@@ -42,6 +42,7 @@ impl DeviceInfo {
         })
     }
 
+    #[cfg(debug_assertions)]
     pub(super) fn from_parts(
         cpal_device: cpal::Device,
         name: String,
