@@ -5,7 +5,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crate::audio::fault::{Faults, fault_channel};
 use crate::units::SampleRate;
 
-const PLAYBACK_BUFFER_SECONDS: usize = 10;
+/// How far the disk reader runs ahead of the speaker. Short, so stop
+/// and anything changed while playing are heard quickly; recording has
+/// its own, longer buffer.
+const PLAYBACK_BUFFER_MILLIS: usize = 250;
 
 pub struct OutputDevice {
     _stream: cpal::Stream,
@@ -110,7 +113,8 @@ impl OutputDevice {
 
     pub fn attach_producer(&self) -> (rtrb::Producer<f32>, ProducerControl) {
         let buffer_samples =
-            self.channel_count as usize * self.sample_rate.0 as usize * PLAYBACK_BUFFER_SECONDS;
+            self.channel_count as usize * self.sample_rate.0 as usize * PLAYBACK_BUFFER_MILLIS
+                / 1000;
         let (producer, consumer) = rtrb::RingBuffer::<f32>::new(buffer_samples);
         self.cmd_tx
             .send(Command::Attach(consumer))
