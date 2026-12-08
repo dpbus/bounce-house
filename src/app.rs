@@ -5,7 +5,7 @@ use std::path::Path;
 
 use uuid::Uuid;
 
-use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo};
+use crate::audio::{ChannelOutput, DeviceFault, DeviceInfo, InputError};
 use crate::availability::{Kind, Unavailable};
 use crate::bouncer::Bouncer;
 use crate::capture::Capture;
@@ -214,12 +214,17 @@ impl App {
     }
 
     /// Opens `input` and starts a session to record from it, armed and
-    /// labelled as `template` says.
-    pub fn start_session(&mut self, input: &DeviceInfo, template: Option<&Template>) {
+    /// labelled as `template` says. The session takes the rate the input
+    /// actually opened at, which can differ from when it was listed.
+    pub fn start_session(
+        &mut self,
+        input: &DeviceInfo,
+        template: Option<&Template>,
+    ) -> Result<(), InputError> {
+        let scene = template.map(|t| t.scene.clone()).unwrap_or_default();
+        let recorder = Recorder::start(input, &scene)?;
         self.leave_deck();
         self.template_offer = None;
-        let scene = template.map(|t| t.scene.clone()).unwrap_or_default();
-        let recorder = Recorder::start(input, &scene);
         let session = Session::new(recorder.input_device.sample_rate(), &self.settings)
             .started_from(template.map(|t| t.name.as_str()));
         let origin = template.map(|t| Origin::new(t.clone(), recorder.scene.clone()));
@@ -234,6 +239,7 @@ impl App {
             template: template.map(|t| t.name.clone()),
         };
         self.last_used.save(&settings::state_path());
+        Ok(())
     }
 
     pub fn start_recording(&mut self) -> Result<(), AppError> {

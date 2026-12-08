@@ -12,7 +12,7 @@ mod track_reader;
 pub use device_info::DeviceInfo;
 pub use disk_writer::{ChannelOutput, DiskWriter, Durable};
 pub use fault::DeviceFault;
-pub use input_device::{ConsumerControl, InputDevice};
+pub use input_device::{ConsumerControl, InputDevice, InputError};
 pub use levels::LevelObservation;
 pub use output_device::{OpenError, OutputDevice, ProducerControl};
 pub use track_reader::TrackReader;

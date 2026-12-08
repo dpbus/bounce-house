@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local};
 
-use crate::audio::{DeviceFault, DeviceInfo, InputDevice, LevelObservation};
+use crate::audio::{DeviceFault, DeviceInfo, InputDevice, InputError, LevelObservation};
 use crate::capture::{Capture, Recorded};
 use crate::channel::Channel;
 use crate::level_history::LevelHistory;
@@ -23,12 +23,12 @@ pub struct Recorder {
 impl Recorder {
     /// Opens the input, armed and labelled as `scene` was where this
     /// interface has the same inputs.
-    pub fn start(info: &DeviceInfo, scene: &Scene) -> Self {
-        let (input_device, levels_consumer) = InputDevice::start(info);
+    pub fn start(info: &DeviceInfo, scene: &Scene) -> Result<Self, InputError> {
+        let (input_device, levels_consumer) = InputDevice::start(info)?;
         let n = input_device.channel_count() as usize;
         let mut fresh = Scene::blank(input_device.channel_count());
         fresh.apply(scene);
-        Recorder {
+        Ok(Recorder {
             input_device,
             levels_consumer,
             scene: fresh,
@@ -36,7 +36,7 @@ impl Recorder {
             level_history: LevelHistory::new(),
             capture: None,
             since: Local::now(),
-        }
+        })
     }
 
     /// Seconds since this recorder was set up, for the live clock.

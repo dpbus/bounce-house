@@ -218,10 +218,22 @@ impl Home {
             Row::Template => self.choose(Field::Template, self.template.map_or(0, |i| i + 1)),
             Row::UpdateTemplate => self.update_template(app),
             Row::Start => match self.devices.get(self.device) {
-                Some(input) => app.start_session(input, self.selected_template()),
+                Some(input) => {
+                    if let Err(err) = app.start_session(input, self.selected_template()) {
+                        self.message = Some(format!("Couldn't open {}: {err}", input.name()));
+                        self.refresh_devices();
+                    }
+                }
                 None => self.message = Some("No input device found".to_string()),
             },
         }
+    }
+
+    /// Lists the inputs again, keeping the chosen one if it's still there.
+    fn refresh_devices(&mut self) {
+        let chosen = self.devices.get(self.device).map(|d| d.name().to_string());
+        self.devices = DeviceInfo::list();
+        self.device = index_named(&self.devices, chosen.as_deref(), DeviceInfo::name).unwrap_or(0);
     }
 
     fn choose(&mut self, field: Field, cursor: usize) {

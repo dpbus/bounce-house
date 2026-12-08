@@ -22,21 +22,43 @@ pub struct InputDevice {
     faults: Faults,
 }
 
+/// Why an input couldn't be opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputError {
+    /// Gone, switched off, or refusing to start.
+    Unavailable,
+    TooManyChannels(u16),
+}
+
+impl std::fmt::Display for InputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InputError::Unavailable => f.write_str("it isn't available"),
+            InputError::TooManyChannels(n) => {
+                write!(f, "it has {n} channels, more than {MAX_CHANNELS}")
+            }
+        }
+    }
+}
+
 impl InputDevice {
-    pub fn start(info: &DeviceInfo) -> (Self, rtrb::Consumer<LevelObservation>) {
+    /// Opens the device as it's set up now, which may not be how it was
+    /// when `info` was listed.
+    pub fn start(
+        info: &DeviceInfo,
+    ) -> Result<(Self, rtrb::Consumer<LevelObservation>), InputError> {
         let cpal_device = info.cpal_device.clone();
         let name = info.name.clone();
         let input_config: cpal::StreamConfig = cpal_device
             .default_input_config()
-            .expect("No default input config")
+            .map_err(|_| InputError::Unavailable)?
             .into();
         let channel_count = input_config.channels;
         let sample_rate = SampleRate(input_config.sample_rate);
         let total_channel_count = channel_count as usize;
-        assert!(
-            total_channel_count <= MAX_CHANNELS,
-            "device has {total_channel_count} channels; MAX_CHANNELS={MAX_CHANNELS}",
-        );
+        if total_channel_count > MAX_CHANNELS {
+            return Err(InputError::TooManyChannels(channel_count));
+        }
 
         let sample_position = Arc::new(AtomicU64::new(0));
         let (cmd_tx, cmd_rx) = mpsc::channel::<Command>();
@@ -65,9 +87,8 @@ impl InputDevice {
                 on_error,
                 None,
             )
-            .expect("Failed to build input stream");
-
-        stream.play().expect("Failed to start audio stream");
+            .map_err(|_| InputError::Unavailable)?;
+        stream.play().map_err(|_| InputError::Unavailable)?;
 
         let device = InputDevice {
             _stream: stream,
@@ -78,7 +99,7 @@ impl InputDevice {
             cmd_tx,
             faults,
         };
-        (device, levels_consumer)
+        Ok((device, levels_consumer))
     }
 
     pub fn faults(&self) -> &Faults {
