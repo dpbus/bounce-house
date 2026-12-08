@@ -117,13 +117,7 @@ impl Home {
             templates.push(t);
         }
         let template = wanted.and_then(|key| find_template(&templates, &key));
-        let (sessions, message) = match session::list(&app.settings) {
-            Ok(sessions) => (sessions.iter().map(SessionEntry::from).collect(), None),
-            Err(_) => (
-                Vec::new(),
-                Some("Couldn't read the sessions folder".to_string()),
-            ),
-        };
+        let (sessions, message) = past_sessions(app);
         Home {
             devices,
             device: device.unwrap_or(0),
@@ -145,20 +139,30 @@ impl Home {
         }
     }
 
-    /// Picks up new folders: the sessions and templates in them, and
-    /// the room on the sessions disk.
+    /// Picks up folders Settings changed: the templates in a new
+    /// templates folder, keeping the one chosen, and the sessions and
+    /// room in a new sessions folder.
     fn refresh_folders(&mut self, app: &App) {
-        let fresh = Home::new(app, self.selected_template().cloned());
-        self.templates = fresh.templates;
-        self.template = fresh.template;
-        self.templates_dir = fresh.templates_dir;
-        self.sessions_dir = fresh.sessions_dir;
-        self.free_bytes = fresh.free_bytes;
-        self.sessions = fresh.sessions;
-        self.message = fresh.message;
-        self.cursor = 0;
-        if self.sessions.is_empty() {
-            self.side = Side::New;
+        let settings = &app.settings;
+        if settings.templates_dir != self.templates_dir {
+            let chosen = self.selected_template().cloned();
+            self.templates_dir = settings.templates_dir.clone();
+            self.templates = app.list_templates();
+            self.template = chosen.map(|t| {
+                find_template(&self.templates, &t.key()).unwrap_or_else(|| {
+                    self.templates.push(t);
+                    self.templates.len() - 1
+                })
+            });
+        }
+        if settings.sessions_dir != self.sessions_dir {
+            self.sessions_dir = settings.sessions_dir.clone();
+            self.free_bytes = disk_space::free_bytes(&self.sessions_dir);
+            (self.sessions, self.message) = past_sessions(app);
+            self.cursor = 0;
+            if self.sessions.is_empty() {
+                self.side = Side::New;
+            }
         }
     }
 
@@ -925,7 +929,6 @@ fn channel_name(channel: &Channel) -> String {
         .unwrap_or_else(|| format!("Ch {}", channel.index + 1))
 }
 
-/// A line under a setting, lined up with its value.
 /// A labelled line that isn't a choice, like the room left on disk.
 fn label_line(label: &str, text: &str, color: Color, width: usize) -> Line<'static> {
     let text = truncate_with_ellipsis(text, width.saturating_sub(2 + LABEL_WIDTH));
@@ -938,6 +941,7 @@ fn label_line(label: &str, text: &str, color: Color, width: usize) -> Line<'stat
     ])
 }
 
+/// A line under a setting, lined up with its value.
 fn detail_line(text: &str, color: Color, width: usize) -> Line<'static> {
     let indent = 2 + LABEL_WIDTH;
     let text = truncate_with_ellipsis(text, width.saturating_sub(indent));
@@ -1009,6 +1013,18 @@ fn device_label(device: &DeviceInfo) -> String {
 }
 
 /// The template remembered as `key`, by file first, then by name.
+/// The sessions in the sessions folder, newest first, or why they
+/// couldn't be read.
+fn past_sessions(app: &App) -> (Vec<SessionEntry>, Option<String>) {
+    match session::list(&app.settings) {
+        Ok(sessions) => (sessions.iter().map(SessionEntry::from).collect(), None),
+        Err(_) => (
+            Vec::new(),
+            Some("Couldn't read the sessions folder".to_string()),
+        ),
+    }
+}
+
 fn find_template(templates: &[Template], key: &str) -> Option<usize> {
     let by_file = templates
         .iter()

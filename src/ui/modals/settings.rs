@@ -51,12 +51,15 @@ pub struct SettingsModal {
     sessions_there: usize,
     /// Names Tab found for the focused folder, until the next key.
     matches: Option<Vec<String>>,
+    /// Whether each folder is there and its room, worked out after each
+    /// key rather than every frame, since a sleeping disk is slow to ask.
+    notes: [Line<'static>; 3],
     error: Option<String>,
 }
 
 impl SettingsModal {
     pub fn new(settings: &Settings) -> Self {
-        Self {
+        let mut modal = Self {
             bufs: [
                 TextInput::with_value(&tilde(&settings.sessions_dir)),
                 TextInput::with_value(&tilde(&settings.bounces_dir)),
@@ -66,7 +69,17 @@ impl SettingsModal {
             sessions_dir: settings.sessions_dir.clone(),
             sessions_there: session::list(settings).map_or(0, |s| s.len()),
             matches: None,
+            notes: Default::default(),
             error: None,
+        };
+        modal.update_notes();
+        modal
+    }
+
+    fn update_notes(&mut self) {
+        for (i, folder) in FOLDERS.iter().enumerate() {
+            let path = paths::expand_home_dir(self.bufs[i].value().trim());
+            self.notes[i] = folder_note(&path, *folder != Folder::Templates);
         }
     }
 
@@ -92,6 +105,7 @@ impl SettingsModal {
                 self.bufs[self.focused].handle_edit_key(key);
             }
         }
+        self.update_notes();
         ModalOutcome::Stay
     }
 
@@ -120,13 +134,10 @@ impl SettingsModal {
             lines.push(field_line(folder.label(), &self.bufs[i], focused));
             let note = match &self.matches {
                 Some(names) if focused => Line::styled(
-                    truncate_with_ellipsis(&names.join("  "), width - LABEL_WIDTH),
+                    truncate_with_ellipsis(&names.join("  "), width.saturating_sub(LABEL_WIDTH)),
                     Style::default().fg(Color::Cyan),
                 ),
-                _ => folder_note(
-                    &paths::expand_home_dir(self.bufs[i].value().trim()),
-                    *folder != Folder::Templates,
-                ),
+                _ => self.notes[i].clone(),
             };
             let style = note.style;
             let mut indented = vec![Span::raw(" ".repeat(LABEL_WIDTH))];
@@ -184,7 +195,7 @@ fn folder_note(path: &Path, with_room: bool) -> Line<'static> {
     } else {
         "will be created"
     };
-    match disk_space::free_bytes(path).filter(|_| with_room) {
+    match with_room.then(|| disk_space::free_bytes(path)).flatten() {
         Some(free) => Line::styled(format!("{there} · {} free", size(free)), dim),
         None => Line::styled(there, dim),
     }

@@ -118,7 +118,9 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
             )));
         }
         KeyAction::OpenSettings => {
-            view.open_modal(ActiveModal::Settings(SettingsModal::new(&app.settings)));
+            view.open_modal(ActiveModal::Settings(Box::new(SettingsModal::new(
+                &app.settings,
+            ))));
         }
         KeyAction::OpenHelp => {
             view.open_modal(ActiveModal::Help(HelpModal::new()));

@@ -28,7 +28,7 @@ pub enum ActiveModal {
     SaveTemplate(SaveTemplateModal),
     LoadTemplate(LoadTemplateModal),
     ChannelPicker(ChannelPickerModal),
-    Settings(SettingsModal),
+    Settings(Box<SettingsModal>),
     Help(HelpModal),
     Takes(TakesModal),
     SessionPicker(SessionPickerModal),
