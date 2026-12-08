@@ -59,17 +59,21 @@ impl Session {
 
     /// Reads the session saved in `dir`, which is where it was found.
     /// One saved before sessions kept their bounces folder takes the
-    /// settings' and keeps it from then on.
+    /// settings' and saves it straight away, so a later change to the
+    /// setting can't move it.
     pub fn load(dir: &Path, settings: &Settings) -> io::Result<Self> {
         let text = fs::read_to_string(session_file_in(dir))?;
         let mut session: Session =
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
-        session.files = match &session.bounces {
-            Some(bounces) => files.bouncing_to(bounces.clone()),
-            None => files,
-        };
-        session.bounces = Some(session.files.bounces().to_path_buf());
+        match &session.bounces {
+            Some(bounces) => session.files = files.bouncing_to(bounces.clone()),
+            None => {
+                session.files = files;
+                session.bounces = Some(session.files.bounces().to_path_buf());
+                session.persist();
+            }
+        }
         if session.created_at.is_none() {
             session.created_at = created_from_name(&session.name);
         }
@@ -816,7 +820,12 @@ mod tests {
 
         let expected = settings.bounces_dir.join(&saved.name);
         assert_eq!(loaded.files().bounces(), expected);
-        assert_eq!(loaded.bounces.as_deref(), Some(expected.as_path()));
+        let moved = Settings {
+            bounces_dir: dir.path().join("elsewhere"),
+            ..settings.clone()
+        };
+        let reloaded = Session::load(saved.dir(), &moved).expect("load");
+        assert_eq!(reloaded.files().bounces(), expected);
     }
 
     fn write_track(path: &Path, frames: usize) {
