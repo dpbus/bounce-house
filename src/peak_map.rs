@@ -92,10 +92,8 @@ impl PeakMap {
         if bucket_samples == 0 || count.checked_mul(4) != Some(body.len()) {
             return Err(invalid("peak map is corrupt"));
         }
-        let peaks = body
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-            .collect();
+        let (chunks, _) = body.as_chunks::<4>();
+        let peaks = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
         Ok(Self {
             bucket_samples,
             peaks,
