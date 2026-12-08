@@ -362,13 +362,13 @@ impl Timeline {
         self.takes.iter().find(|t| t.id == take_id)
     }
 
-    /// Returns false if the take doesn't exist or already has `name`.
     /// Takes the name off a take, leaving its markers. Returns it.
     pub fn delete_take(&mut self, take_id: Uuid) -> Option<Take> {
         let at = self.takes.iter().position(|t| t.id == take_id)?;
         Some(self.takes.remove(at))
     }
 
+    /// Returns false if the take doesn't exist or already has `name`.
     pub fn rename_take(&mut self, take_id: Uuid, name: String) -> bool {
         match self.takes.iter_mut().find(|t| t.id == take_id) {
             Some(take) if take.name != name => {

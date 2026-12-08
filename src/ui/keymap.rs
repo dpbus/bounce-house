@@ -300,7 +300,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: &[BACKSPACE],
-        modes: NOT_ROLLING,
+        modes: &[Idle],
         action: KeyAction::DeleteMarker,
         footer: None,
         help: Some((Group::Playback, "remove the marker at the playhead")),

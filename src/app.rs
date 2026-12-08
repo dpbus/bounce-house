@@ -458,13 +458,17 @@ impl App {
         }
     }
 
-    /// Trims the name; silently no-ops for an empty name or unknown take.
+    /// Deletes the take and its MP3. A bounce still running for it no
+    /// longer counts as in flight.
     pub fn delete_take(&mut self, take_id: Uuid) {
-        if let Stage::Deck(deck) = &mut self.stage {
-            deck.session.delete_take(take_id);
+        if let Stage::Deck(deck) = &mut self.stage
+            && deck.session.delete_take(take_id)
+        {
+            self.bouncer.discard(take_id);
         }
     }
 
+    /// Trims the name; silently no-ops for an empty name or unknown take.
     pub fn rename_take(&mut self, take_id: Uuid, name: &str) {
         let Some(name) = normalized_take_name(name) else {
             return;
