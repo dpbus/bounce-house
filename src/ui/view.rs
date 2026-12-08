@@ -33,6 +33,8 @@ pub struct View {
     active_modal: Option<ActiveModal>,
     confirm_stop: bool,
     confirm_quit: bool,
+    /// Updating the template on the way out failed; still asking.
+    quit_failed: bool,
     last_template_save: Option<Flash<String>>,
     last_template_load: Option<Flash<String>>,
     last_device_fault: Option<Flash<DeviceFault>>,
@@ -40,7 +42,7 @@ pub struct View {
     pub channel_strips: ChannelStrips,
     /// Shown while no session is open.
     home: Option<Home>,
-    /// Given at launch with `-t`; offered on the first home screen.
+    /// Given at launch with `-t`; offered on every home screen.
     launch_template: Option<Template>,
     pub total_ticks: u64,
 }
@@ -73,6 +75,7 @@ impl View {
             active_modal: None,
             confirm_stop: false,
             confirm_quit: false,
+            quit_failed: false,
             last_template_save: None,
             last_template_load: None,
             last_device_fault: None,
@@ -89,7 +92,7 @@ impl View {
     pub fn follow_stage(&mut self, app: &App) {
         match (app.deck(), &self.home) {
             (None, None) => {
-                self.home = Some(Home::new(app, self.launch_template.take()));
+                self.home = Some(Home::new(app, self.launch_template.clone()));
                 self.active_modal = None;
                 self.confirm_stop = false;
                 self.confirm_quit = false;
@@ -120,6 +123,11 @@ impl View {
 
     pub fn open_confirm_quit(&mut self) {
         self.confirm_quit = true;
+        self.quit_failed = false;
+    }
+
+    pub fn quit_failed(&self) -> bool {
+        self.quit_failed
     }
 
     pub fn confirm_quit_active(&self) -> bool {
@@ -238,6 +246,16 @@ impl View {
         }
         if self.confirm_quit {
             self.confirm_quit = false;
+            if matches!(key.code, KeyCode::Char('u' | 'U'))
+                && app.pending_template_update().is_some()
+            {
+                if app.update_template().is_ok() {
+                    return input::Outcome::Quit;
+                }
+                self.confirm_quit = true;
+                self.quit_failed = true;
+                return input::Outcome::Continue;
+            }
             if matches!(
                 key.code,
                 KeyCode::Enter | KeyCode::Char('y') | KeyCode::Char('Y')

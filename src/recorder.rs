@@ -90,6 +90,7 @@ impl Recorder {
             name: name.to_string(),
             device_name: self.input_device.name().to_string(),
             scene: self.scene.clone(),
+            file: None,
         }
     }
 }

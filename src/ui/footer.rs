@@ -23,7 +23,11 @@ fn left(app: &App, view: &View) -> Line<'static> {
         return confirm_overlay_line("Stop recording? It can't be resumed.", "y");
     }
     if view.confirm_quit_active() {
-        return confirm_overlay_line(&quit_prompt(app.bounces_in_flight()), "Enter");
+        let prompt = quit_prompt(app.bounces_in_flight());
+        if let Some(template) = app.pending_template_update() {
+            return quit_with_update_line(&template.name, &prompt, view.quit_failed());
+        }
+        return confirm_overlay_line(&prompt, "Enter");
     }
     let mut spans = Vec::new();
     for binding in keymap::footer_bindings(app.transport()) {
@@ -62,6 +66,26 @@ pub fn quit_prompt(bounces_in_flight: usize) -> String {
         1 => "1 bounce still running. Quit anyway?".to_string(),
         n => format!("{n} bounces still running. Quit anyway?"),
     }
+}
+
+/// The quit prompt when the session changed its template, which can
+/// be saved back on the way out.
+fn quit_with_update_line(name: &str, prompt: &str, failed: bool) -> Line<'static> {
+    let note = if failed {
+        "Couldn't save the template.".to_string()
+    } else {
+        format!("This session changed \u{201c}{name}\u{201d}.")
+    };
+    let mut spans = vec![Span::styled(
+        format!("{note} {prompt}  "),
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )];
+    spans.extend(key_hint("U", "update and quit  ", Color::Cyan));
+    spans.extend(key_hint("Enter", "quit  ", Color::Cyan));
+    spans.extend(key_hint("any other key", "no", Color::DarkGray));
+    Line::from(spans)
 }
 
 fn confirm_overlay_line(prompt: &str, yes_key: &str) -> Line<'static> {

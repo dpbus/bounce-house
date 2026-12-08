@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 
 use chrono::Datelike;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -72,6 +73,7 @@ pub struct Home {
     device: usize,
     templates: Vec<Template>,
     template: Option<usize>,
+    templates_dir: PathBuf,
     /// Newest first.
     sessions: Vec<SessionEntry>,
     side: Side,
@@ -94,14 +96,14 @@ impl Home {
         let mut templates = app.list_templates();
         let wanted = template
             .as_ref()
-            .map(|t| t.name.clone())
+            .map(Template::key)
             .or(app.last_used.template.clone());
         if let Some(t) = template
-            && !templates.iter().any(|known| known.name == t.name)
+            && !templates.iter().any(|known| known.file == t.file)
         {
             templates.push(t);
         }
-        let template = wanted.and_then(|name| templates.iter().position(|t| t.name == name));
+        let template = wanted.and_then(|key| find_template(&templates, &key));
         let (sessions, message) = match session::list(&app.settings) {
             Ok(sessions) => (sessions.iter().map(SessionEntry::from).collect(), None),
             Err(_) => (
@@ -114,6 +116,7 @@ impl Home {
             device: device.unwrap_or(0),
             templates,
             template,
+            templates_dir: app.settings.templates_dir.clone(),
             sessions,
             side: Side::New,
             row: Row::Start,
@@ -257,10 +260,16 @@ impl Home {
         match app.update_template() {
             Ok(Some(name)) => {
                 self.message = Some(format!("Updated template \u{201c}{name}\u{201d}"));
-                let selected = self.selected_template().map(|t| t.name.clone());
+                let selected = self.selected_template().map(Template::key);
+                let extra: Vec<Template> = self
+                    .templates
+                    .iter()
+                    .filter(|t| !in_dir(t, &self.templates_dir))
+                    .cloned()
+                    .collect();
                 self.templates = app.list_templates();
-                self.template =
-                    selected.and_then(|n| self.templates.iter().position(|t| t.name == n));
+                self.templates.extend(extra);
+                self.template = selected.and_then(|key| find_template(&self.templates, &key));
                 self.offer = None;
                 self.row = Row::Start;
             }
@@ -269,6 +278,16 @@ impl Home {
                 self.row = Row::Start;
             }
             Err(_) => self.message = Some("Couldn't save the template".to_string()),
+        }
+    }
+
+    /// Its name, and where it is if it's not in the templates folder.
+    fn template_label(&self, template: &Template) -> String {
+        match &template.file {
+            Some(file) if !in_dir(template, &self.templates_dir) => {
+                format!("{} · {}", template.name, tilde(file))
+            }
+            _ => template.name.clone(),
         }
     }
 
@@ -367,7 +386,7 @@ impl Home {
             let labels: Vec<String> = match choosing.field {
                 Field::Input => self.devices.iter().map(device_label).collect(),
                 Field::Template => std::iter::once("none".to_string())
-                    .chain(self.templates.iter().map(|t| t.name.clone()))
+                    .chain(self.templates.iter().map(|t| self.template_label(t)))
                     .collect(),
             };
             let items: Vec<ListItem> = labels
@@ -400,7 +419,7 @@ impl Home {
             .map_or_else(|| "no input device found".to_string(), device_label);
         let template = self
             .selected_template()
-            .map_or_else(|| "none".to_string(), |t| t.name.clone());
+            .map_or_else(|| "none".to_string(), |t| self.template_label(t));
         let focused = |row| self.side == Side::New && self.row == row;
         let mut lines = vec![
             setting_line("Input", &input, focused(Row::Input), width),
@@ -545,6 +564,31 @@ fn device_label(device: &DeviceInfo) -> String {
         device.input_channel_count(),
         device.input_sample_rate().0 / 1000
     )
+}
+
+/// The template remembered as `key`, by file first, then by name.
+fn find_template(templates: &[Template], key: &str) -> Option<usize> {
+    let by_file = templates
+        .iter()
+        .position(|t| t.file.as_deref().is_some_and(|f| f.as_os_str() == key));
+    by_file.or_else(|| templates.iter().position(|t| t.is(key)))
+}
+
+/// Whether `template` is one of the saved templates the app lists.
+fn in_dir(template: &Template, templates_dir: &Path) -> bool {
+    template
+        .file
+        .as_deref()
+        .and_then(|f| f.parent())
+        .is_some_and(|dir| dir == templates_dir)
+}
+
+fn tilde(path: &Path) -> String {
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf))
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
 }
 
 /// Where the item called `name` is, if it's still there.

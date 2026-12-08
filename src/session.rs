@@ -90,6 +90,12 @@ impl Session {
         self
     }
 
+    /// Records a template loaded or saved after the session started.
+    pub fn set_template(&mut self, template: &str) {
+        self.template = Some(template.to_string());
+        self.persist();
+    }
+
     pub fn created_at(&self) -> Option<DateTime<Local>> {
         self.created_at
     }

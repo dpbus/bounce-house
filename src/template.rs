@@ -12,12 +12,35 @@ pub struct Template {
     pub device_name: String,
     #[serde(default, rename = "channels")]
     pub scene: Scene,
+    /// The file it was loaded from or saved to. Two files can hold
+    /// templates with the same name, so this, not the name, says which.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 impl Template {
     pub fn load(path: &Path) -> io::Result<Self> {
         let text = fs::read_to_string(path)?;
-        toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        let mut template: Template =
+            toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        template.file = Some(path.to_path_buf());
+        Ok(template)
+    }
+
+    /// Whether this is the template `remembered` names: its file, or
+    /// its name for what older versions remembered.
+    pub fn is(&self, remembered: &str) -> bool {
+        self.file
+            .as_deref()
+            .is_some_and(|f| f.as_os_str() == remembered)
+            || self.name == remembered
+    }
+
+    /// What to remember it by.
+    pub fn key(&self) -> String {
+        self.file
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |f| f.display().to_string())
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -41,13 +64,25 @@ impl Origin {
         Origin { template, applied }
     }
 
-    /// The template rewritten with `scene` from `device_name`, if
-    /// `scene` isn't what the template gave.
+    /// The template with `scene`'s changes from `device_name` merged
+    /// in, if `scene` isn't what the template gave. Inputs the device
+    /// didn't have keep what the template says.
     pub fn update(&self, scene: &Scene, device_name: &str) -> Option<Template> {
-        (*scene != self.applied).then(|| Template {
+        if *scene == self.applied {
+            return None;
+        }
+        let mut merged = self.template.scene.clone();
+        merged.merge(scene);
+        let covers_template = scene.channels().len() >= self.template.scene.channels().len();
+        Some(Template {
             name: self.template.name.clone(),
-            device_name: device_name.to_string(),
-            scene: scene.clone(),
+            device_name: if covers_template {
+                device_name.to_string()
+            } else {
+                self.template.device_name.clone()
+            },
+            scene: merged,
+            file: self.template.file.clone(),
         })
     }
 }
@@ -99,6 +134,7 @@ mod tests {
             name: name.into(),
             device_name: "Mock Device".into(),
             scene: Scene::fixture(vec![ch0, Channel::new(1)]),
+            file: None,
         }
     }
 
@@ -141,6 +177,43 @@ mod tests {
         assert_eq!(updated.name, "band");
         assert_eq!(updated.device_name, "Apollo");
         assert_eq!(updated.scene, scene);
+    }
+
+    #[test]
+    fn an_update_from_a_smaller_input_keeps_the_inputs_it_lacked() {
+        let mut high = Channel::new(9);
+        high.label = Some("Room".into());
+        high.armed = true;
+        let mut channels: Vec<Channel> = (0..9).map(Channel::new).collect();
+        channels.push(high);
+        let template = Template {
+            scene: Scene::fixture(channels),
+            ..make("band")
+        };
+        let mut applied = Scene::blank(2);
+        applied.apply(&template.scene);
+        let origin = Origin::new(template.clone(), applied.clone());
+        let mut scene = applied;
+        scene.set_label(1, Some("Bass".into()));
+
+        let updated = origin.update(&scene, "Small box").expect("update");
+        let room = &updated.scene.channels()[9];
+        assert_eq!(room.label.as_deref(), Some("Room"));
+        assert!(room.armed);
+        assert_eq!(updated.scene.channels()[1].label.as_deref(), Some("Bass"));
+        assert_eq!(updated.device_name, "Mock Device");
+    }
+
+    #[test]
+    fn load_remembers_the_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("band copy.toml");
+        make("band").save(&path).unwrap();
+        let loaded = Template::load(&path).unwrap();
+        assert_eq!(loaded.file.as_deref(), Some(path.as_path()));
+        assert!(loaded.is(&path.display().to_string()));
+        assert!(loaded.is("band"), "older state names it");
+        assert_eq!(loaded.key(), path.display().to_string());
     }
 
     #[test]

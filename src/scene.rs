@@ -38,6 +38,19 @@ impl Scene {
         }
     }
 
+    /// Takes `other`'s arming and labels for every input it has, adding
+    /// inputs this scene doesn't have yet.
+    pub fn merge(&mut self, other: &Scene) {
+        for from in &other.channels {
+            let index = from.index as usize;
+            while self.channels.len() <= index {
+                self.channels.push(Channel::new(self.channels.len() as u16));
+            }
+            self.channels[index].label = from.label.clone();
+            self.channels[index].armed = from.armed;
+        }
+    }
+
     /// Takes `other`'s arming and labels for the inputs this scene has.
     /// Inputs it doesn't have are left out.
     pub fn apply(&mut self, other: &Scene) {

@@ -236,7 +236,7 @@ impl App {
         });
         self.last_used = LastUsed {
             input: Some(input.name().to_string()),
-            template: template.map(|t| t.name.clone()),
+            template: template.map(Template::key),
         };
         self.last_used.save(&settings::state_path());
         Ok(())
@@ -291,7 +291,6 @@ impl App {
             return Err(Unavailable::NothingRecorded.into());
         }
         self.leave_deck();
-        self.template_offer = None;
         let mode = Mode::Review(Player::open(&session, true));
         self.stage = Stage::Deck(Deck {
             session,
@@ -427,21 +426,41 @@ impl App {
             return Err(Unavailable::NoSession.into());
         };
         let recorder = deck.mode.recorder().ok_or(Unavailable::AlreadyRecorded)?;
-        let template = recorder.snapshot_template(name);
+        let mut template = recorder.snapshot_template(name);
         let path = template::path_for_name(&self.settings.templates_dir, name);
         template.save(&path)?;
+        template.file = Some(path);
+        deck.session.set_template(name);
+        self.last_used.template = Some(template.key());
+        self.last_used.save(&settings::state_path());
         deck.origin = Some(Origin::new(template, recorder.scene.clone()));
         Ok(())
     }
 
-    /// Saves the template the last session changed, as it changed it.
+    /// The template the open or last session changed, waiting to be
+    /// saved back.
+    pub fn pending_template_update(&self) -> Option<&Template> {
+        match &self.stage {
+            Stage::Deck(deck) => deck.template_update.as_ref(),
+            Stage::Home => self.template_offer.as_ref(),
+        }
+    }
+
+    /// Saves the template the session changed back to its file. The
+    /// offer stays if saving fails, so it can be tried again.
     pub fn update_template(&mut self) -> io::Result<Option<String>> {
-        let Some(template) = self.template_offer.take() else {
+        let pending = match &mut self.stage {
+            Stage::Deck(deck) => &mut deck.template_update,
+            Stage::Home => &mut self.template_offer,
+        };
+        let Some(template) = pending.as_ref() else {
             return Ok(None);
         };
-        let path = template::path_for_name(&self.settings.templates_dir, &template.name);
+        let path = template.file.clone().unwrap_or_else(|| {
+            template::path_for_name(&self.settings.templates_dir, &template.name)
+        });
         template.save(&path)?;
-        Ok(Some(template.name))
+        Ok(pending.take().map(|t| t.name))
     }
 
     pub fn list_templates(&self) -> Vec<Template> {
@@ -462,6 +481,9 @@ impl App {
         if let Some(recorder) = deck.mode.recorder_mut() {
             recorder.scene.apply(&template.scene);
             deck.origin = Some(Origin::new(template.clone(), recorder.scene.clone()));
+            deck.session.set_template(&template.name);
+            self.last_used.template = Some(template.key());
+            self.last_used.save(&settings::state_path());
         }
     }
 
