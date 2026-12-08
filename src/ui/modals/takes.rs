@@ -8,7 +8,7 @@ use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 use crate::app::App;
 use crate::dispatch::{Action, fire};
 use crate::playback::Playback;
-use crate::timeline::{MergeDirection, MergePlan, Take, Timeline};
+use crate::timeline::{MergeDirection, MergePlan, SegmentId, Take, Timeline};
 use crate::ui::ModalOutcome;
 use crate::ui::input::send;
 use crate::ui::text_input::TextInput;
@@ -106,7 +106,8 @@ impl TakesModal {
             KeyCode::Esc | KeyCode::Char('l') | KeyCode::Char('L') => return ModalOutcome::Close,
             KeyCode::Char(' ') if can_play(app) && self.cursor < rows.len() => {
                 let playing = playing_index(&rows, playing_range(app));
-                send(space_action(self.cursor, playing), app, view);
+                let segment = SegmentId::starting_at(rows[self.cursor].start_sample);
+                send(space_action(self.cursor, segment, playing), app, view);
             }
             KeyCode::Up | KeyCode::Char('k') => {
                 self.cursor = self.cursor.saturating_sub(1);
@@ -140,7 +141,10 @@ impl TakesModal {
                     .map(|s| segment_rows(s.timeline()))
                     .unwrap_or_default()
                     .get(self.cursor)
-                    .map(|row| commit_action(self.cursor, row.take, input.value()));
+                    .map(|row| {
+                        let segment = SegmentId::starting_at(row.start_sample);
+                        commit_action(segment, row.take, input.value())
+                    });
                 if let Some(action) = action {
                     fire(action, app);
                 }
@@ -177,9 +181,11 @@ impl TakesModal {
                 else {
                     return ModalOutcome::Stay;
                 };
-                let merged = timeline.plan_merge(self.cursor, target);
+                let merged = self.plan_merge(timeline, target);
                 if let Some(merged_segment) = merged.map(|plan| plan.merged_segment) {
-                    let source = self.cursor;
+                    let Some(source) = timeline.segment_id(self.cursor) else {
+                        return ModalOutcome::Stay;
+                    };
                     fire(Action::MergeSegments { source, target }, app);
                     self.cursor = merged_segment;
                 }
@@ -190,9 +196,18 @@ impl TakesModal {
         ModalOutcome::Stay
     }
 
+    fn plan_merge<'a>(
+        &self,
+        timeline: &'a Timeline,
+        target: MergeDirection,
+    ) -> Option<MergePlan<'a>> {
+        let source = timeline.segment_id(self.cursor)?;
+        timeline.plan_merge(source, target)
+    }
+
     /// Picks the neighbour to merge into, if there is one that way.
     fn pick_merge(&mut self, timeline: &Timeline, direction: MergeDirection) {
-        if timeline.plan_merge(self.cursor, direction).is_some() {
+        if self.plan_merge(timeline, direction).is_some() {
             self.mode = Mode::Merging {
                 target: Some(direction),
             };
@@ -203,7 +218,7 @@ impl TakesModal {
         match self.mode {
             Mode::Merging {
                 target: Some(target),
-            } => timeline.plan_merge(self.cursor, target),
+            } => self.plan_merge(timeline, target),
             _ => None,
         }
     }
@@ -325,7 +340,7 @@ impl TakesModal {
                 spans.extend(key_hint("Esc", esc, Color::Cyan));
             }
             Mode::Merging { target } => {
-                let can = |t| timeline.plan_merge(self.cursor, t).is_some();
+                let can = |t| self.plan_merge(timeline, t).is_some();
                 spans.extend(key_hint_when(
                     can(MergeDirection::Above),
                     "↑",
@@ -366,11 +381,11 @@ fn playing_index(rows: &[SegmentRow], playing: Option<&Range<u64>>) -> Option<us
         .position(|r| r.start_sample == playing.start && r.end_sample == playing.end)
 }
 
-fn space_action(cursor: usize, playing: Option<usize>) -> Action {
+fn space_action(cursor: usize, segment: SegmentId, playing: Option<usize>) -> Action {
     if playing == Some(cursor) {
         Action::StopPlayback
     } else {
-        Action::PlaySegment { segment: cursor }
+        Action::PlaySegment { segment }
     }
 }
 
@@ -393,7 +408,7 @@ fn initial_cursor(rows: &[SegmentRow]) -> usize {
         .unwrap_or(rows.len().saturating_sub(1))
 }
 
-fn commit_action(segment: usize, take: Option<&Take>, name: &str) -> Action {
+fn commit_action(segment: SegmentId, take: Option<&Take>, name: &str) -> Action {
     let name = name.to_string();
     match take {
         Some(take) => Action::RenameTake {
@@ -564,8 +579,8 @@ mod tests {
         for sample in [0, 48_000, 96_000, 144_000, 192_000] {
             t.mark(sample);
         }
-        t.create_take(1, "Verse".into());
-        t.create_take(3, "Chorus".into());
+        t.create_take(t.segment_id(1).unwrap(), "Verse".into());
+        t.create_take(t.segment_id(3).unwrap(), "Chorus".into());
         t
     }
 
@@ -588,8 +603,8 @@ mod tests {
     #[test]
     fn initial_cursor_falls_back_to_newest_when_all_named() {
         let mut t = timeline();
-        t.create_take(0, "Intro".into());
-        t.create_take(2, "Bridge".into());
+        t.create_take(t.segment_id(0).unwrap(), "Intro".into());
+        t.create_take(t.segment_id(2).unwrap(), "Bridge".into());
         assert_eq!(initial_cursor(&segment_rows(&t)), 3);
     }
 
@@ -601,10 +616,11 @@ mod tests {
 
     #[test]
     fn commit_action_creates_take_for_unnamed_segment() {
-        let action = commit_action(2, None, "Bridge");
+        let segment = SegmentId::starting_at(96_000);
+        let action = commit_action(segment, None, "Bridge");
         assert!(matches!(
             action,
-            Action::CreateTake { segment: 2, name } if name == "Bridge"
+            Action::CreateTake { segment: s, name } if s == segment && name == "Bridge"
         ));
     }
 
@@ -612,7 +628,7 @@ mod tests {
     fn commit_action_renames_existing_take() {
         let t = timeline();
         let take = &t.takes()[0];
-        let action = commit_action(1, Some(take), "Verse 2");
+        let action = commit_action(SegmentId::starting_at(48_000), Some(take), "Verse 2");
         assert!(matches!(
             action,
             Action::RenameTake { take_id, name } if take_id == take.id && name == "Verse 2"
@@ -627,7 +643,9 @@ mod tests {
     fn preview_collapses_merged_pair_into_one_row() {
         let t = timeline();
         let rows = segment_rows(&t);
-        let plan = t.plan_merge(1, MergeDirection::Above).unwrap();
+        let plan = t
+            .plan_merge(t.segment_id(1).unwrap(), MergeDirection::Above)
+            .unwrap();
 
         let lines = preview_lines(&rows, &plan, &t);
 
@@ -648,8 +666,10 @@ mod tests {
     #[test]
     fn merge_message_names_the_replaced_take() {
         let mut t = timeline();
-        t.create_take(2, "Bridge".into());
-        let plan = t.plan_merge(1, MergeDirection::Below).unwrap();
+        t.create_take(t.segment_id(2).unwrap(), "Bridge".into());
+        let plan = t
+            .plan_merge(t.segment_id(1).unwrap(), MergeDirection::Below)
+            .unwrap();
         let text = line_text(&merge_message(None, Some(&plan), &t));
         assert_eq!(text, "\"Bridge\" replaces \"Verse\"");
     }
@@ -657,7 +677,9 @@ mod tests {
     #[test]
     fn merge_message_reports_rebounce_span() {
         let t = timeline();
-        let plan = t.plan_merge(1, MergeDirection::Above).unwrap();
+        let plan = t
+            .plan_merge(t.segment_id(1).unwrap(), MergeDirection::Above)
+            .unwrap();
         let text = line_text(&merge_message(None, Some(&plan), &t));
         assert_eq!(text, "\"Verse\" re-bounces as 0:00 – 0:02");
     }
@@ -668,7 +690,9 @@ mod tests {
         for sample in [0, 48_000, 96_000] {
             t.mark(sample);
         }
-        let plan = t.plan_merge(0, MergeDirection::Below).unwrap();
+        let plan = t
+            .plan_merge(t.segment_id(0).unwrap(), MergeDirection::Below)
+            .unwrap();
         let text = line_text(&merge_message(None, Some(&plan), &t));
         assert_eq!(text, "Removes the marker at 0:01");
     }
@@ -722,15 +746,19 @@ mod tests {
 
     #[test]
     fn space_plays_the_cursor_row_or_stops_it_if_playing() {
+        let segment = SegmentId::starting_at(96_000);
         assert!(matches!(
-            space_action(2, None),
-            Action::PlaySegment { segment: 2 }
+            space_action(2, segment, None),
+            Action::PlaySegment { segment: s } if s == segment
         ));
         assert!(matches!(
-            space_action(2, Some(1)),
-            Action::PlaySegment { segment: 2 }
+            space_action(2, segment, Some(1)),
+            Action::PlaySegment { segment: s } if s == segment
         ));
-        assert!(matches!(space_action(2, Some(2)), Action::StopPlayback));
+        assert!(matches!(
+            space_action(2, segment, Some(2)),
+            Action::StopPlayback
+        ));
     }
 
     #[test]

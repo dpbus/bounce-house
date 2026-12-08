@@ -19,7 +19,7 @@ use crate::scene::Scene;
 use crate::session::Session;
 use crate::settings::{self, Settings};
 use crate::template::{self, Origin, Template};
-use crate::timeline::{MergeDirection, Take};
+use crate::timeline::{MergeDirection, SegmentId, Take};
 
 pub struct App {
     pub settings: Settings,
@@ -172,9 +172,9 @@ impl App {
     }
 
     /// Plays one segment, replacing whatever is playing.
-    pub fn play_segment(&mut self, segment: usize) -> Result<(), AppError> {
+    pub fn play_segment(&mut self, segment: SegmentId) -> Result<(), AppError> {
         let session = self.session().ok_or(Unavailable::NoSession)?;
-        let Some((start, end)) = session.timeline().segments().nth(segment) else {
+        let Some((start, end)) = session.timeline().segment(segment) else {
             return Ok(());
         };
         self.play(start..end)
@@ -369,7 +369,7 @@ impl App {
 
     /// Names a segment as a take and dispatches its bounce. Trims the
     /// name; silently no-ops for an empty name or an unnameable segment.
-    pub fn create_take(&mut self, segment: usize, name: &str) {
+    pub fn create_take(&mut self, segment: SegmentId, name: &str) {
         let Some(name) = normalized_take_name(name) else {
             return;
         };
@@ -383,7 +383,7 @@ impl App {
 
     /// Merges a segment into its neighbour and bounces the merged take,
     /// if the merge produced one.
-    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) {
+    pub fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) {
         let Stage::Deck(deck) = &mut self.stage else {
             return;
         };

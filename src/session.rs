@@ -10,7 +10,7 @@ use crate::bounce::BounceEvent;
 use crate::channel::Channel;
 use crate::session_files::{SessionFiles, session_file_in};
 use crate::settings::Settings;
-use crate::timeline::{BounceStatus, Merge, MergeDirection, Take, Timeline};
+use crate::timeline::{BounceStatus, Merge, MergeDirection, SegmentId, Take, Timeline};
 use crate::track::Track;
 use crate::units::SampleRate;
 
@@ -143,7 +143,7 @@ impl Session {
         deleted
     }
 
-    pub fn create_take(&mut self, segment: usize, name: String) -> Option<Take> {
+    pub fn create_take(&mut self, segment: SegmentId, name: String) -> Option<Take> {
         let take = self.timeline.create_take(segment, name)?.clone();
         self.persist();
         Some(take)
@@ -163,7 +163,7 @@ impl Session {
     /// Merges a segment into its neighbour. Finished bounces of the
     /// replaced takes are deleted; one still running is deleted when it
     /// arrives, since its take is gone.
-    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
+    pub fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) -> Option<Merge> {
         let merge = self.timeline.merge_segments(source, target)?;
         for path in merge.removed.iter().filter_map(|t| t.bounce_path.as_ref()) {
             let _ = fs::remove_file(path);
@@ -462,7 +462,10 @@ mod tests {
         let mut session = populated_session_in(dir.path());
         session.drop_marker(48_000);
         session
-            .create_take(0, "Verse".to_string())
+            .create_take(
+                session.timeline().segment_id(0).unwrap(),
+                "Verse".to_string(),
+            )
             .expect("take created");
         session.stop_recording(96_000);
 
@@ -496,7 +499,9 @@ mod tests {
         assert!(toml.exists(), "drop_marker should write");
 
         std::fs::remove_file(&toml).unwrap();
-        session.create_take(0, "Verse".into()).expect("take");
+        session
+            .create_take(session.timeline().segment_id(0).unwrap(), "Verse".into())
+            .expect("take");
         assert!(toml.exists(), "create_take should write");
 
         let take_id = session.timeline().takes()[0].id;
@@ -520,7 +525,10 @@ mod tests {
 
         session.drop_marker(60_000);
         std::fs::remove_file(&toml).unwrap();
-        session.merge_segments(1, MergeDirection::Above);
+        session.merge_segments(
+            session.timeline().segment_id(1).unwrap(),
+            MergeDirection::Above,
+        );
         assert!(toml.exists(), "merge_segments should write");
 
         // Need an unbound marker before delete_last_marker can act.
@@ -539,7 +547,10 @@ mod tests {
     fn session_with_bouncing_take(dir: &std::path::Path) -> (Session, Uuid, PathBuf) {
         let mut session = populated_session_in(dir);
         session.drop_marker(48_000);
-        let take_id = session.create_take(0, "Verse".into()).expect("take").id;
+        let take_id = session
+            .create_take(session.timeline().segment_id(0).unwrap(), "Verse".into())
+            .expect("take")
+            .id;
         std::fs::create_dir_all(session.files().bounces()).unwrap();
         let part = crate::bounce::part_path(session.files().bounces(), take_id);
         std::fs::write(&part, b"mp3").unwrap();
@@ -648,7 +659,10 @@ mod tests {
         session.drop_marker(96_000);
 
         let merged = session
-            .merge_segments(1, MergeDirection::Above)
+            .merge_segments(
+                session.timeline().segment_id(1).unwrap(),
+                MergeDirection::Above,
+            )
             .and_then(|m| m.merged)
             .expect("merged take");
 
@@ -663,7 +677,10 @@ mod tests {
         let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
         session.apply_bounce_event(take_id, BounceEvent::Started);
         session.drop_marker(96_000);
-        session.merge_segments(1, MergeDirection::Above);
+        session.merge_segments(
+            session.timeline().segment_id(1).unwrap(),
+            MergeDirection::Above,
+        );
 
         session.apply_bounce_event(take_id, done(&part));
 
@@ -679,7 +696,9 @@ mod tests {
     fn saved_session_in(dir: &std::path::Path) -> Session {
         let mut session = populated_session_in(dir);
         session.drop_marker(48_000);
-        session.create_take(0, "Verse".into()).expect("take");
+        session
+            .create_take(session.timeline().segment_id(0).unwrap(), "Verse".into())
+            .expect("take");
         session.stop_recording(96_000);
         session
     }
@@ -769,7 +788,9 @@ mod tests {
         let mut session = populated_session_in(dir.path());
         session.drop_marker(24_000);
         session.drop_marker(48_000);
-        session.create_take(1, "Outro".into()).unwrap();
+        session
+            .create_take(session.timeline().segment_id(1).unwrap(), "Outro".into())
+            .unwrap();
         write_track(&session.recording_track_paths()[0], 40_000);
 
         session.finish_interrupted_recording();

@@ -59,6 +59,19 @@ pub enum MergeDirection {
     Below,
 }
 
+/// Which segment a command means: where it starts. Adding markers after
+/// it or merging elsewhere leaves it in place; a merge that removes its
+/// start leaves it pointing at nothing, so a late command can't hit the
+/// wrong segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SegmentId(u64);
+
+impl SegmentId {
+    pub fn starting_at(sample: u64) -> Self {
+        SegmentId(sample)
+    }
+}
+
 /// What merging two segments would produce, from `Timeline::plan_merge`.
 #[derive(Debug)]
 pub struct MergePlan<'a> {
@@ -182,14 +195,30 @@ impl Timeline {
         true
     }
 
+    /// The segment `index` rows down, oldest first.
+    pub fn segment_id(&self, index: usize) -> Option<SegmentId> {
+        self.segments()
+            .nth(index)
+            .map(|(start, _)| SegmentId(start))
+    }
+
+    /// The span of the segment `id` names, if it's still there.
+    pub fn segment(&self, id: SegmentId) -> Option<(u64, u64)> {
+        self.segments().find(|&(start, _)| start == id.0)
+    }
+
+    fn segment_index(&self, id: SegmentId) -> Option<usize> {
+        self.segments().position(|(start, _)| start == id.0)
+    }
+
     pub fn last_segment(&self) -> Option<usize> {
         self.markers.len().checked_sub(2)
     }
 
-    /// Name the segment at `index`. Returns `None` if the segment
-    /// doesn't exist or is already a take.
-    pub fn create_take(&mut self, index: usize, name: String) -> Option<&Take> {
-        let (start_sample, end_sample) = self.segments().nth(index)?;
+    /// Name the segment `id`. Returns `None` if the segment doesn't
+    /// exist or is already a take.
+    pub fn create_take(&mut self, id: SegmentId, name: String) -> Option<&Take> {
+        let (start_sample, end_sample) = self.segment(id)?;
         if self.take_starting_at(start_sample).is_some() {
             return None;
         }
@@ -197,9 +226,10 @@ impl Timeline {
         Some(self.insert_take(take))
     }
 
-    /// Describe merging the segment at `source` into its neighbour,
-    /// without changing anything. `None` if there's no such neighbour.
-    pub fn plan_merge(&self, source: usize, target: MergeDirection) -> Option<MergePlan<'_>> {
+    /// Describe merging the segment `source` into its neighbour, without
+    /// changing anything. `None` if there's no such neighbour.
+    pub fn plan_merge(&self, source: SegmentId, target: MergeDirection) -> Option<MergePlan<'_>> {
+        let source = self.segment_index(source)?;
         let target_index = match target {
             MergeDirection::Above => source.checked_sub(1)?,
             MergeDirection::Below => source + 1,
@@ -217,11 +247,11 @@ impl Timeline {
         })
     }
 
-    /// Merge the segment at `source` into its neighbour by removing the
+    /// Merge the segment `source` into its neighbour by removing the
     /// marker between them. See `MergePlan::name_source` for naming. A
     /// merged take is a new take with a fresh id, since its audio
     /// differs from either original.
-    pub fn merge_segments(&mut self, source: usize, target: MergeDirection) -> Option<Merge> {
+    pub fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) -> Option<Merge> {
         let plan = self.plan_merge(source, target)?;
         let boundary_marker_index = plan.boundary_marker_index;
         let merged = plan.name_source().map(|t| {
@@ -316,7 +346,7 @@ mod tests {
     }
 
     fn name_last(t: &mut Timeline, name: String) -> Option<&Take> {
-        let last = t.last_segment()?;
+        let last = t.segment_id(t.last_segment()?)?;
         t.create_take(last, name)
     }
 
@@ -439,7 +469,9 @@ mod tests {
         t.mark(96_000);
         t.mark(144_000);
 
-        let take = t.create_take(0, "intro".into()).unwrap();
+        let take = t
+            .create_take(t.segment_id(0).unwrap(), "intro".into())
+            .unwrap();
         assert_eq!((take.start_sample, take.end_sample), (0, 48_000));
         assert_eq!(take.name, "intro");
     }
@@ -461,17 +493,42 @@ mod tests {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        assert!(t.create_take(0, "first".into()).is_some());
-        assert!(t.create_take(0, "again".into()).is_none());
+        assert!(
+            t.create_take(t.segment_id(0).unwrap(), "first".into())
+                .is_some()
+        );
+        assert!(
+            t.create_take(t.segment_id(0).unwrap(), "again".into())
+                .is_none()
+        );
         assert_eq!(t.takes().len(), 1);
     }
 
     #[test]
-    fn create_take_rejects_out_of_range_index() {
+    fn create_take_rejects_a_segment_that_isnt_there() {
         let mut t = timeline();
         t.mark(0);
         t.mark(48_000);
-        assert!(t.create_take(1, "nope".into()).is_none());
+        assert!(t.create_take(SegmentId(10_000), "nope".into()).is_none());
+    }
+
+    #[test]
+    fn a_segment_keeps_its_id_as_markers_are_added() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        let first = t.segment_id(0).unwrap();
+        t.mark(96_000);
+        assert_eq!(t.segment(first), Some((0, 48_000)));
+    }
+
+    #[test]
+    fn merging_retires_the_later_segments_id() {
+        let mut t = three_segments();
+        let later = t.segment_id(1).unwrap();
+        t.merge_segments(later, MergeDirection::Above);
+        assert_eq!(t.segment(later), None);
+        assert!(t.create_take(later, "late".into()).is_none());
     }
 
     #[test]
@@ -482,9 +539,9 @@ mod tests {
         t.mark(96_000);
         t.mark(144_000);
 
-        t.create_take(2, "c".into());
-        t.create_take(0, "a".into());
-        t.create_take(1, "b".into());
+        t.create_take(t.segment_id(2).unwrap(), "c".into());
+        t.create_take(t.segment_id(0).unwrap(), "a".into());
+        t.create_take(t.segment_id(1).unwrap(), "b".into());
 
         let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, vec!["a", "b", "c"]);
@@ -506,9 +563,11 @@ mod tests {
     #[test]
     fn plan_merge_describes_without_changing_anything() {
         let mut t = three_segments();
-        t.create_take(2, "Chorus".into());
+        t.create_take(t.segment_id(2).unwrap(), "Chorus".into());
 
-        let plan = t.plan_merge(1, MergeDirection::Below).unwrap();
+        let plan = t
+            .plan_merge(t.segment_id(1).unwrap(), MergeDirection::Below)
+            .unwrap();
 
         assert_eq!(plan.start_sample, 48_000);
         assert_eq!(plan.boundary_sample, 96_000);
@@ -524,9 +583,9 @@ mod tests {
     fn colors_after_a_merge_dont_repeat_a_remaining_take() {
         let mut t = three_segments();
         for (segment, name) in ["A", "B", "C"].into_iter().enumerate() {
-            t.create_take(segment, name.into());
+            t.create_take(t.segment_id(segment).unwrap(), name.into());
         }
-        t.merge_segments(0, MergeDirection::Below);
+        t.merge_segments(t.segment_id(0).unwrap(), MergeDirection::Below);
 
         let in_use: Vec<u8> = t.takes().iter().map(|t| t.color_index).collect();
         assert!(!in_use.contains(&t.next_take_color()), "{in_use:?}");
@@ -535,7 +594,9 @@ mod tests {
     #[test]
     fn merge_unnamed_segments_just_removes_the_marker() {
         let mut t = three_segments();
-        let merge = t.merge_segments(1, MergeDirection::Above).unwrap();
+        let merge = t
+            .merge_segments(t.segment_id(1).unwrap(), MergeDirection::Above)
+            .unwrap();
 
         assert_eq!(marker_samples(&t), vec![0, 96_000, 144_000]);
         assert!(merge.removed.is_empty());
@@ -546,10 +607,15 @@ mod tests {
     #[test]
     fn merge_keeps_target_name_and_spans_both_segments() {
         let mut t = three_segments();
-        t.create_take(1, "Verse".into());
-        let chorus_id = t.create_take(2, "Chorus".into()).unwrap().id;
+        t.create_take(t.segment_id(1).unwrap(), "Verse".into());
+        let chorus_id = t
+            .create_take(t.segment_id(2).unwrap(), "Chorus".into())
+            .unwrap()
+            .id;
 
-        let merge = t.merge_segments(1, MergeDirection::Below).unwrap();
+        let merge = t
+            .merge_segments(t.segment_id(1).unwrap(), MergeDirection::Below)
+            .unwrap();
 
         let merged = merge.merged.unwrap();
         assert_eq!(merged.name, "Chorus");
@@ -564,9 +630,11 @@ mod tests {
     #[test]
     fn merge_into_unnamed_target_keeps_source_name() {
         let mut t = three_segments();
-        t.create_take(1, "Verse".into());
+        t.create_take(t.segment_id(1).unwrap(), "Verse".into());
 
-        let merge = t.merge_segments(1, MergeDirection::Above).unwrap();
+        let merge = t
+            .merge_segments(t.segment_id(1).unwrap(), MergeDirection::Above)
+            .unwrap();
 
         let merged = merge.merged.unwrap();
         assert_eq!(merged.name, "Verse");
@@ -577,10 +645,10 @@ mod tests {
     #[test]
     fn merge_unnamed_source_into_named_target() {
         let mut t = three_segments();
-        t.create_take(2, "Chorus".into());
+        t.create_take(t.segment_id(2).unwrap(), "Chorus".into());
 
         let merged = t
-            .merge_segments(1, MergeDirection::Below)
+            .merge_segments(t.segment_id(1).unwrap(), MergeDirection::Below)
             .unwrap()
             .merged
             .unwrap();
@@ -592,12 +660,15 @@ mod tests {
     #[test]
     fn merged_take_is_pending_without_a_bounce() {
         let mut t = three_segments();
-        let id = t.create_take(1, "Verse".into()).unwrap().id;
+        let id = t
+            .create_take(t.segment_id(1).unwrap(), "Verse".into())
+            .unwrap()
+            .id;
         t.set_bounce_status(id, BounceStatus::Done);
         t.set_bounce_path(id, PathBuf::from("/tmp/Verse.mp3"));
 
         let merged = t
-            .merge_segments(1, MergeDirection::Above)
+            .merge_segments(t.segment_id(1).unwrap(), MergeDirection::Above)
             .unwrap()
             .merged
             .unwrap();
@@ -609,10 +680,10 @@ mod tests {
     #[test]
     fn merge_keeps_other_takes_in_order() {
         let mut t = three_segments();
-        t.create_take(0, "Intro".into());
-        t.create_take(2, "Outro".into());
+        t.create_take(t.segment_id(0).unwrap(), "Intro".into());
+        t.create_take(t.segment_id(2).unwrap(), "Outro".into());
 
-        t.merge_segments(1, MergeDirection::Below);
+        t.merge_segments(t.segment_id(1).unwrap(), MergeDirection::Below);
 
         let names: Vec<_> = t.takes().iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, vec!["Intro", "Outro"]);
@@ -621,9 +692,18 @@ mod tests {
     #[test]
     fn merge_rejects_missing_neighbour() {
         let mut t = three_segments();
-        assert!(t.merge_segments(0, MergeDirection::Above).is_none());
-        assert!(t.merge_segments(2, MergeDirection::Below).is_none());
-        assert!(t.merge_segments(5, MergeDirection::Above).is_none());
+        assert!(
+            t.merge_segments(t.segment_id(0).unwrap(), MergeDirection::Above)
+                .is_none()
+        );
+        assert!(
+            t.merge_segments(t.segment_id(2).unwrap(), MergeDirection::Below)
+                .is_none()
+        );
+        assert!(
+            t.merge_segments(SegmentId(999_999), MergeDirection::Above)
+                .is_none()
+        );
         assert_eq!(t.markers().len(), 4, "failed merges change nothing");
     }
 
@@ -656,8 +736,8 @@ mod tests {
         t.mark(48_000);
         t.mark(96_000);
 
-        t.create_take(1, "later".into());
-        t.create_take(0, "earlier".into());
+        t.create_take(t.segment_id(1).unwrap(), "later".into());
+        t.create_take(t.segment_id(0).unwrap(), "earlier".into());
 
         let colors: Vec<_> = t.takes().iter().map(|t| t.color_index).collect();
         assert_eq!(colors, vec![1, 0]);

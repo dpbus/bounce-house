@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::app::{App, AppError};
 use crate::template::Template;
-use crate::timeline::MergeDirection;
+use crate::timeline::{MergeDirection, SegmentId};
 
 pub enum Action {
     StartRecording,
@@ -13,7 +13,7 @@ pub enum Action {
     Resume,
     TogglePlayback,
     PlaySegment {
-        segment: usize,
+        segment: SegmentId,
     },
     StopPlayback,
     OpenSession(PathBuf),
@@ -21,7 +21,7 @@ pub enum Action {
     DropMarker,
     DeleteLastMarker,
     CreateTake {
-        segment: usize,
+        segment: SegmentId,
         name: String,
     },
     RenameTake {
@@ -29,7 +29,7 @@ pub enum Action {
         name: String,
     },
     MergeSegments {
-        source: usize,
+        source: SegmentId,
         target: MergeDirection,
     },
     SaveTemplate(String),
