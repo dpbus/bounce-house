@@ -10,7 +10,9 @@ use crate::bounce::BounceEvent;
 use crate::channel::Channel;
 use crate::session_files::{SessionFiles, session_file_in};
 use crate::settings::Settings;
-use crate::timeline::{BounceStatus, Merge, MergeDirection, SegmentId, Take, Timeline};
+use crate::timeline::{
+    BounceStatus, MarkerRefusal, Merge, MergeDirection, SegmentId, Take, Timeline,
+};
 use crate::track::Track;
 use crate::units::SampleRate;
 
@@ -139,6 +141,18 @@ impl Session {
     pub fn drop_marker(&mut self, sample: u64) {
         self.timeline.mark(sample);
         self.persist();
+    }
+
+    pub fn insert_marker(&mut self, sample: u64) -> Result<(), MarkerRefusal> {
+        self.timeline.insert_marker(sample)?;
+        self.persist();
+        Ok(())
+    }
+
+    pub fn remove_marker(&mut self, sample: u64) -> Result<(), MarkerRefusal> {
+        self.timeline.remove_marker(sample)?;
+        self.persist();
+        Ok(())
     }
 
     pub fn delete_last_marker(&mut self) -> bool {

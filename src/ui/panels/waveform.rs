@@ -103,7 +103,7 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
     }
     let mut hint = Vec::new();
     hint.extend(key_hint("←→", "seek  ", Color::Cyan));
-    hint.extend(key_hint("↑↓", "marker ", Color::Cyan));
+    hint.extend(key_hint("↑↓", "skip ", Color::Cyan));
     let block = panel_block(title).title(Line::from(hint).right_aligned());
     let Some(rows) = PanelRows::new(frame, area, block) else {
         return;

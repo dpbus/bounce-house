@@ -37,6 +37,9 @@ pub enum Unavailable {
     NothingArmed,
     NoSegments,
     NoMarkerToRemove,
+    NotOnMarker,
+    InsideTake,
+    TakeBoundary,
     NothingRecorded,
     NoOutputDevice,
     OutputRateUnsupported { rate: u32 },
@@ -55,6 +58,9 @@ impl fmt::Display for Unavailable {
             Unavailable::NothingArmed => "no channels armed: C to arm",
             Unavailable::NoSegments => "no segments yet: Space to mark",
             Unavailable::NoMarkerToRemove => "no marker to remove",
+            Unavailable::NotOnMarker => "no marker here: ↑↓ to skip to one",
+            Unavailable::InsideTake => "inside a take: merge or rename it instead",
+            Unavailable::TakeBoundary => "a take starts or ends here",
             Unavailable::NothingRecorded => "nothing recorded yet",
             Unavailable::NoOutputDevice => "no output device",
             Unavailable::NoSession => "no session open",
@@ -124,9 +130,8 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::Pause if paused => Some(Paused),
         Kind::Resume if !paused => Some(NotPaused),
         Kind::Mark if paused => Some(Paused),
-        Kind::Mark if !rolling => Some(NotRecording),
-        Kind::Unmark if !rolling => Some(NotRecording),
-        Kind::Unmark if !facts.unbound_marker => Some(NoMarkerToRemove),
+        Kind::Mark | Kind::Unmark if !rolling && !facts.recorded => Some(NothingRecorded),
+        Kind::Unmark if rolling && !facts.unbound_marker => Some(NoMarkerToRemove),
         Kind::NameTake | Kind::Takes if !facts.segments => Some(NoSegments),
         Kind::Play if rolling => Some(NotWhileRecording),
         Kind::Play if !facts.recorded => Some(NothingRecorded),
@@ -272,6 +277,16 @@ mod tests {
                 Err(Unavailable::NotWhileRecording)
             );
         }
+    }
+
+    #[test]
+    fn marking_works_while_recording_or_in_review() {
+        assert_eq!(check(Kind::Mark, reviewing()), Ok(()));
+        assert_eq!(check(Kind::Unmark, reviewing()), Ok(()));
+        assert_eq!(
+            check(Kind::Mark, ready_to_record()),
+            Err(Unavailable::NothingRecorded)
+        );
     }
 
     #[test]

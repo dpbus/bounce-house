@@ -19,7 +19,7 @@ use crate::scene::Scene;
 use crate::session::Session;
 use crate::settings::{self, Settings};
 use crate::template::{self, Origin, Template};
-use crate::timeline::{MergeDirection, SegmentId, Take};
+use crate::timeline::{MarkerRefusal, MergeDirection, SegmentId, Take};
 
 pub struct App {
     pub settings: Settings,
@@ -380,22 +380,40 @@ impl App {
         deck.mode = Mode::Review(player);
     }
 
-    pub fn drop_marker(&mut self) {
-        let Some(rel) = self.rel_sample_position() else {
-            return;
-        };
-        if let Stage::Deck(deck) = &mut self.stage {
-            deck.session.drop_marker(rel);
+    /// Marks where recording is up to, or in review where the
+    /// playhead is.
+    pub fn drop_marker(&mut self) -> Result<(), AppError> {
+        self.check(Kind::Mark)?;
+        if let Some(rel) = self.rel_sample_position() {
+            deck_mut(&mut self.stage)?.session.drop_marker(rel);
+            return Ok(());
         }
+        let deck = deck_mut(&mut self.stage)?;
+        let at = deck
+            .mode
+            .player()
+            .ok_or(Unavailable::NothingRecorded)?
+            .playhead();
+        deck.session.insert_marker(at).map_err(refusal)?;
+        Ok(())
     }
 
-    pub fn delete_last_marker(&mut self) {
-        if self.capture().is_none() {
-            return;
-        }
-        if let Stage::Deck(deck) = &mut self.stage {
+    /// Removes the last marker while recording, or in review the one
+    /// the playhead is on.
+    pub fn delete_marker(&mut self) -> Result<(), AppError> {
+        self.check(Kind::Unmark)?;
+        let deck = deck_mut(&mut self.stage)?;
+        if deck.mode.recorder().is_some() {
             deck.session.delete_last_marker();
+            return Ok(());
         }
+        let at = deck
+            .mode
+            .player()
+            .ok_or(Unavailable::NothingRecorded)?
+            .playhead();
+        deck.session.remove_marker(at).map_err(refusal)?;
+        Ok(())
     }
 
     pub fn has_unbound_marker(&self) -> bool {
@@ -571,6 +589,14 @@ fn deck_mut(stage: &mut Stage) -> Result<&mut Deck, Unavailable> {
 fn normalized_take_name(name: &str) -> Option<String> {
     let trimmed = name.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn refusal(why: MarkerRefusal) -> Unavailable {
+    match why {
+        MarkerRefusal::InsideTake => Unavailable::InsideTake,
+        MarkerRefusal::NoMarker => Unavailable::NotOnMarker,
+        MarkerRefusal::TakeBoundary => Unavailable::TakeBoundary,
+    }
 }
 
 #[cfg(test)]

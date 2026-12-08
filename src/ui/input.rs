@@ -26,16 +26,54 @@ pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
 
 /// Carries out `action`, flashing why if it was refused.
 pub(crate) fn send(action: Action, app: &mut App, view: &mut View) {
-    if let Err(AppError::Unavailable(why)) = dispatch(action, app) {
-        view.flash_refusal(why);
+    try_send(action, app, view);
+}
+
+/// `send`, saying whether it went through.
+fn try_send(action: Action, app: &mut App, view: &mut View) -> bool {
+    match dispatch(action, app) {
+        Ok(()) => true,
+        Err(AppError::Unavailable(why)) => {
+            view.flash_refusal(why);
+            false
+        }
+        Err(_) => false,
     }
 }
 
-fn open_naming_for_last_segment(app: &App, view: &mut View) {
+/// Names the last segment while recording, or in review the one the
+/// playhead is in.
+fn open_naming(app: &App, view: &mut View) {
     let Some(timeline) = app.session().map(|s| s.timeline()) else {
         return;
     };
-    if let Some(segment) = timeline.last_segment() {
+    let segment = match app.player() {
+        Some(player) => timeline.segment_at(player.playhead()),
+        None => timeline.last_segment(),
+    };
+    if let Some(segment) = segment {
+        view.open_modal(ActiveModal::Takes(TakesModal::naming(timeline, segment)));
+    }
+}
+
+/// Names the segment a marker just closed: the last one while
+/// recording, or in review the one ending on the marker behind the
+/// playhead, which may have moved on since.
+fn open_naming_for_marked(app: &App, view: &mut View) {
+    let Some(timeline) = app.session().map(|s| s.timeline()) else {
+        return;
+    };
+    let segment = match app.player() {
+        Some(player) => timeline
+            .markers()
+            .iter()
+            .map(|m| m.sample)
+            .filter(|&m| m <= player.playhead())
+            .max()
+            .and_then(|m| timeline.segment_ending_at(m)),
+        None => timeline.last_segment(),
+    };
+    if let Some(segment) = segment {
         view.open_modal(ActiveModal::Takes(TakesModal::naming(timeline, segment)));
     }
 }
@@ -50,10 +88,11 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::TogglePlayback => send(Action::TogglePlayback, app, view),
         KeyAction::DropMarker => send(Action::DropMarker, app, view),
         KeyAction::MarkAndNameTake => {
-            send(Action::DropMarker, app, view);
-            open_naming_for_last_segment(app, view);
+            if try_send(Action::DropMarker, app, view) {
+                open_naming_for_marked(app, view);
+            }
         }
-        KeyAction::NameLastSegment => open_naming_for_last_segment(app, view),
+        KeyAction::NameSegment => open_naming(app, view),
         KeyAction::NewSession => send(Action::GoHome, app, view),
         KeyAction::OpenSessionPicker => {
             view.open_modal(ActiveModal::SessionPicker(SessionPickerModal::new(app)));
@@ -64,7 +103,7 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
                 view.open_modal(ActiveModal::Takes(modal));
             }
         }
-        KeyAction::DeleteLastMarker => send(Action::DeleteLastMarker, app, view),
+        KeyAction::DeleteMarker => send(Action::DeleteMarker, app, view),
         KeyAction::Pause => send(Action::Pause, app, view),
         KeyAction::Resume => send(Action::Resume, app, view),
         KeyAction::OpenChannelPicker => {
@@ -183,7 +222,7 @@ mod tests {
         }
         assert_eq!(
             action_for(TransportMode::Idle, key(KeyCode::Char('n'))),
-            KeyAction::NameLastSegment,
+            KeyAction::NameSegment,
             "plain N still names a take"
         );
     }
@@ -230,7 +269,7 @@ mod tests {
     fn idle_n_names_last_segment() {
         assert_eq!(
             action_for(TransportMode::Idle, key(KeyCode::Char('n'))),
-            KeyAction::NameLastSegment
+            KeyAction::NameSegment
         );
     }
 
@@ -330,7 +369,7 @@ mod tests {
     fn recording_n_names_last_segment() {
         assert_eq!(
             action_for(TransportMode::Recording, key(KeyCode::Char('n'))),
-            KeyAction::NameLastSegment
+            KeyAction::NameSegment
         );
     }
 
@@ -346,7 +385,7 @@ mod tests {
     fn recording_backspace_deletes_last_marker() {
         assert_eq!(
             action_for(TransportMode::Recording, key(KeyCode::Backspace)),
-            KeyAction::DeleteLastMarker
+            KeyAction::DeleteMarker
         );
     }
 
@@ -414,7 +453,7 @@ mod tests {
         // Naming an existing take is fine while paused.
         assert_eq!(
             action_for(TransportMode::Paused, key(KeyCode::Char('n'))),
-            KeyAction::NameLastSegment
+            KeyAction::NameSegment
         );
     }
 
@@ -433,7 +472,7 @@ mod tests {
     fn paused_backspace_still_deletes_last_marker() {
         assert_eq!(
             action_for(TransportMode::Paused, key(KeyCode::Backspace)),
-            KeyAction::DeleteLastMarker
+            KeyAction::DeleteMarker
         );
     }
 

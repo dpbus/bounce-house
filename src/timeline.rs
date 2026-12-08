@@ -104,6 +104,14 @@ pub struct Merge {
     pub merged: Option<Take>,
 }
 
+/// Why a marker couldn't be added or removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerRefusal {
+    InsideTake,
+    NoMarker,
+    TakeBoundary,
+}
+
 /// Marker/take structure laid down against a recording, in
 /// recording-relative samples. Owns the sample rate and answers all
 /// time-domain questions about the session's events.
@@ -185,6 +193,67 @@ impl Timeline {
             .takes
             .iter()
             .any(|t| t.start_sample == last.sample || t.end_sample == last.sample)
+    }
+
+    /// Adds a marker at `sample` anywhere in the recording. Refused
+    /// inside a take, since that would split it.
+    pub fn insert_marker(&mut self, sample: u64) -> Result<(), MarkerRefusal> {
+        if self.take_around(sample).is_some() {
+            return Err(MarkerRefusal::InsideTake);
+        }
+        if let Err(at) = self.markers.binary_search_by_key(&sample, |m| m.sample) {
+            self.markers.insert(at, Marker { sample });
+        }
+        Ok(())
+    }
+
+    /// Removes the marker at `sample`, joining the parts either side.
+    /// The first and last markers bound the recording and stay, and
+    /// so does any marker a take starts or ends on.
+    pub fn remove_marker(&mut self, sample: u64) -> Result<(), MarkerRefusal> {
+        let at = self
+            .markers
+            .binary_search_by_key(&sample, |m| m.sample)
+            .map_err(|_| MarkerRefusal::NoMarker)?;
+        if at == 0 || at == self.markers.len() - 1 {
+            return Err(MarkerRefusal::NoMarker);
+        }
+        if self
+            .takes
+            .iter()
+            .any(|t| t.start_sample == sample || t.end_sample == sample)
+        {
+            return Err(MarkerRefusal::TakeBoundary);
+        }
+        self.markers.remove(at);
+        Ok(())
+    }
+
+    /// The take `sample` falls strictly inside.
+    pub fn take_around(&self, sample: u64) -> Option<&Take> {
+        self.takes
+            .iter()
+            .find(|t| t.start_sample < sample && sample < t.end_sample)
+    }
+
+    /// The row of the segment holding `sample`; at the very end, the
+    /// last one.
+    pub fn segment_at(&self, sample: u64) -> Option<usize> {
+        self.segments()
+            .position(|(start, end)| start <= sample && sample < end)
+            .or_else(|| {
+                self.last_segment()
+                    .filter(|_| self.end_marker() == Some(sample))
+            })
+    }
+
+    /// The row of the segment that ends on `sample`.
+    pub fn segment_ending_at(&self, sample: u64) -> Option<usize> {
+        self.segments().position(|(_, end)| end == sample)
+    }
+
+    fn end_marker(&self) -> Option<u64> {
+        self.markers.last().map(|m| m.sample)
     }
 
     pub fn delete_last_marker(&mut self) -> bool {
@@ -401,6 +470,62 @@ mod tests {
         // Last marker is now bound to a take — refuse delete.
         assert!(!t.delete_last_marker());
         assert_eq!(t.markers().len(), 2);
+    }
+
+    fn samples(t: &Timeline) -> Vec<u64> {
+        t.markers().iter().map(|m| m.sample).collect()
+    }
+
+    #[test]
+    fn insert_marker_splits_a_part_in_the_middle() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(96_000);
+        assert_eq!(t.insert_marker(48_000), Ok(()));
+        assert_eq!(t.insert_marker(48_000), Ok(()));
+        assert_eq!(samples(&t), [0, 48_000, 96_000]);
+    }
+
+    #[test]
+    fn insert_marker_refuses_inside_a_take_but_not_on_its_edges() {
+        let mut t = timeline();
+        t.mark(0);
+        t.mark(48_000);
+        t.mark(96_000);
+        name_last(&mut t, "verse".into());
+        assert_eq!(t.insert_marker(60_000), Err(MarkerRefusal::InsideTake));
+        assert_eq!(t.insert_marker(48_000), Ok(()));
+        assert_eq!(t.insert_marker(24_000), Ok(()));
+        assert_eq!(samples(&t), [0, 24_000, 48_000, 96_000]);
+    }
+
+    #[test]
+    fn remove_marker_joins_parts_unless_a_take_or_the_ends_need_it() {
+        let mut t = timeline();
+        for m in [0, 24_000, 48_000, 96_000] {
+            t.mark(m);
+        }
+        name_last(&mut t, "verse".into());
+        assert_eq!(t.remove_marker(48_000), Err(MarkerRefusal::TakeBoundary));
+        assert_eq!(t.remove_marker(0), Err(MarkerRefusal::NoMarker));
+        assert_eq!(t.remove_marker(96_000), Err(MarkerRefusal::NoMarker));
+        assert_eq!(t.remove_marker(30_000), Err(MarkerRefusal::NoMarker));
+        assert_eq!(t.remove_marker(24_000), Ok(()));
+        assert_eq!(samples(&t), [0, 48_000, 96_000]);
+    }
+
+    #[test]
+    fn segment_at_finds_the_part_holding_a_sample() {
+        let mut t = timeline();
+        for m in [0, 48_000, 96_000] {
+            t.mark(m);
+        }
+        assert_eq!(t.segment_at(0), Some(0));
+        assert_eq!(t.segment_at(48_000), Some(1));
+        assert_eq!(t.segment_at(96_000), Some(1));
+        assert_eq!(t.segment_at(100_000), None);
+        assert_eq!(t.segment_ending_at(48_000), Some(0));
+        assert_eq!(t.segment_ending_at(0), None);
     }
 
     #[test]
