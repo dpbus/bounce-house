@@ -14,7 +14,7 @@ use crate::ui::input::send;
 use crate::ui::text_input::TextInput;
 use crate::ui::view::View;
 use crate::ui::widgets::{
-    bounce_status_span, dim_status, input_with_cursor, key_hint, key_hint_when, mmss, modal,
+    bounce_status_span, dim_status, hmmss, input_with_cursor, key_hint, key_hint_when, modal,
     take_color, truncate_with_ellipsis,
 };
 
@@ -448,7 +448,7 @@ fn merge_message(
         Some(plan) => match (plan.name_source(), plan.source.zip(plan.target)) {
             (None, _) => format!(
                 "Removes the marker at {}",
-                mmss(timeline.secs_at(plan.boundary_sample))
+                hmmss(timeline.secs_at(plan.boundary_sample))
             ),
             (Some(kept), Some((dropped, _))) => {
                 format!("{} replaces {}", quoted(&kept.name), quoted(&dropped.name))
@@ -456,8 +456,8 @@ fn merge_message(
             (Some(kept), None) => format!(
                 "{} re-bounces as {} – {}",
                 quoted(&kept.name),
-                mmss(timeline.secs_at(plan.start_sample)),
-                mmss(timeline.secs_at(plan.end_sample))
+                hmmss(timeline.secs_at(plan.start_sample)),
+                hmmss(timeline.secs_at(plan.end_sample))
             ),
         },
     };
@@ -471,8 +471,8 @@ fn quoted(name: &str) -> String {
 fn span_cell(timeline: &Timeline, start_sample: u64, end_sample: u64) -> Span<'static> {
     let text = format!(
         "{} – {}",
-        mmss(timeline.secs_at(start_sample)),
-        mmss(timeline.secs_at(end_sample))
+        hmmss(timeline.secs_at(start_sample)),
+        hmmss(timeline.secs_at(end_sample))
     );
     Span::styled(
         format!("{text:<SPAN_WIDTH$}  "),

@@ -412,10 +412,6 @@ pub fn date_label(when: DateTime<Local>) -> String {
     when.format("%a %b %-d  %-I:%M%P").to_string()
 }
 
-pub fn mmss(secs: u64) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
-
 /// "1:52:10" past an hour, "52:10" under.
 pub fn hmmss(secs: u64) -> String {
     let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
@@ -520,16 +516,6 @@ mod tests {
         assert_eq!(hmmss(59), "0:59");
         assert_eq!(hmmss(52 * 60 + 10), "52:10");
         assert_eq!(hmmss(3600 + 52 * 60 + 10), "1:52:10");
-    }
-
-    #[test]
-    fn mmss_formats_minutes_and_seconds() {
-        assert_eq!(mmss(0), "0:00");
-        assert_eq!(mmss(5), "0:05");
-        assert_eq!(mmss(60), "1:00");
-        assert_eq!(mmss(125), "2:05");
-        assert_eq!(mmss(3599), "59:59");
-        assert_eq!(mmss(3600), "60:00"); // no hours rollover by design
     }
 
     #[test]
