@@ -15,8 +15,13 @@ use crate::ui::input::Outcome;
 use crate::ui::modals::session_picker::{SessionEntry, entry_line, error_message};
 use crate::ui::widgets::{dim_status, key_hint, truncate_with_ellipsis};
 
-const CONTENT_WIDTH: u16 = 64;
 const LABEL_WIDTH: usize = 12;
+const PANEL_GAP: u16 = 2;
+/// Widest a panel grows on a big terminal.
+const MAX_PANEL_WIDTH: u16 = 72;
+/// Narrower than this and the panels stack instead.
+const MIN_PANEL_WIDTH: u16 = 44;
+const PANEL_HEIGHT: u16 = 20;
 
 const LOGO_ROWS: u16 = 5;
 
@@ -32,6 +37,34 @@ const LOGO_ART: &str = " _____                     _____
 
 const DECORATION: &str = "──── ♫ ────";
 const TAGLINE: &str = "multitrack capture";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    New,
+    Open,
+}
+
+/// A row of the New session panel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Row {
+    Input,
+    Template,
+    UpdateTemplate,
+    Start,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Input,
+    Template,
+}
+
+/// A list of inputs or templates open in the New session panel.
+struct Choosing {
+    field: Field,
+    cursor: usize,
+    scroll_offset: Cell<usize>,
+}
+
 /// Where every run starts, and where Ctrl+N comes back to: start a
 /// session from an input and template, or open a past one to review.
 pub struct Home {
@@ -39,13 +72,16 @@ pub struct Home {
     device: usize,
     templates: Vec<Template>,
     template: Option<usize>,
+    /// Newest first.
     sessions: Vec<SessionEntry>,
-    /// 0 is "New session"; then the sessions, newest first.
+    side: Side,
+    row: Row,
+    choosing: Option<Choosing>,
     cursor: usize,
     scroll_offset: Cell<usize>,
     message: Option<String>,
     confirm_quit: bool,
-    /// The template the last session changed, while U can update it.
+    /// The template the last session changed, while it can be updated.
     offer: Option<String>,
 }
 
@@ -79,6 +115,9 @@ impl Home {
             templates,
             template,
             sessions,
+            side: Side::New,
+            row: Row::Start,
+            choosing: None,
             cursor: 0,
             scroll_offset: Cell::new(0),
             message,
@@ -96,19 +135,21 @@ impl Home {
             return Outcome::Continue;
         }
         self.message = None;
+        if self.choosing.is_some() {
+            self.handle_choosing_key(key);
+            return Outcome::Continue;
+        }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.cursor = (self.cursor + 1).min(self.sessions.len());
+            KeyCode::Left | KeyCode::Char('h') => self.side = Side::New,
+            KeyCode::Right | KeyCode::Char('l') if !self.sessions.is_empty() => {
+                self.side = Side::Open;
             }
-            KeyCode::Char('d' | 'D') if !self.devices.is_empty() => {
-                self.device = (self.device + 1) % self.devices.len();
-            }
-            KeyCode::Char('t' | 'T') => {
-                self.template = next_template(self.template, self.templates.len());
-            }
-            KeyCode::Char('u' | 'U') if self.offer.is_some() => self.update_template(app),
-            KeyCode::Enter => self.choose(app),
+            KeyCode::Up | KeyCode::Char('k') => self.move_by(-1),
+            KeyCode::Down | KeyCode::Char('j') => self.move_by(1),
+            KeyCode::Enter => match self.side {
+                Side::New => self.activate(app),
+                Side::Open => self.open(app),
+            },
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => match app.bounces_in_flight() {
                 0 => return Outcome::Quit,
                 n => {
@@ -121,6 +162,85 @@ impl Home {
         Outcome::Continue
     }
 
+    fn handle_choosing_key(&mut self, key: KeyEvent) {
+        let count = self.choice_count();
+        let Some(choosing) = &mut self.choosing else {
+            return;
+        };
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => choosing.cursor = choosing.cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                choosing.cursor = (choosing.cursor + 1).min(count.saturating_sub(1));
+            }
+            KeyCode::Enter => {
+                let (field, cursor) = (choosing.field, choosing.cursor);
+                match field {
+                    Field::Input => self.device = cursor,
+                    Field::Template => self.template = cursor.checked_sub(1),
+                }
+                self.choosing = None;
+            }
+            KeyCode::Esc | KeyCode::Char('q' | 'Q') => self.choosing = None,
+            _ => {}
+        }
+    }
+
+    fn move_by(&mut self, step: isize) {
+        match self.side {
+            Side::New => {
+                let rows = self.rows();
+                let at = rows.iter().position(|r| *r == self.row).unwrap_or(0);
+                let to = at.saturating_add_signed(step).min(rows.len() - 1);
+                self.row = rows[to];
+            }
+            Side::Open => {
+                let last = self.sessions.len().saturating_sub(1);
+                self.cursor = self.cursor.saturating_add_signed(step).min(last);
+            }
+        }
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let mut rows = vec![Row::Input, Row::Template];
+        if self.offer.is_some() {
+            rows.push(Row::UpdateTemplate);
+        }
+        rows.push(Row::Start);
+        rows
+    }
+
+    fn activate(&mut self, app: &mut App) {
+        match self.row {
+            Row::Input if self.devices.is_empty() => {
+                self.message = Some("No input device found".to_string());
+            }
+            Row::Input => self.choose(Field::Input, self.device),
+            Row::Template => self.choose(Field::Template, self.template.map_or(0, |i| i + 1)),
+            Row::UpdateTemplate => self.update_template(app),
+            Row::Start => match self.devices.get(self.device) {
+                Some(input) => app.start_session(input, self.selected_template()),
+                None => self.message = Some("No input device found".to_string()),
+            },
+        }
+    }
+
+    fn choose(&mut self, field: Field, cursor: usize) {
+        self.choosing = Some(Choosing {
+            field,
+            cursor,
+            scroll_offset: Cell::new(0),
+        });
+    }
+
+    /// How many items the open list has. Templates start with "none".
+    fn choice_count(&self) -> usize {
+        match self.choosing.as_ref().map(|c| c.field) {
+            Some(Field::Input) => self.devices.len(),
+            Some(Field::Template) => self.templates.len() + 1,
+            None => 0,
+        }
+    }
+
     fn update_template(&mut self, app: &mut App) {
         match app.update_template() {
             Ok(Some(name)) => {
@@ -130,8 +250,12 @@ impl Home {
                 self.template =
                     selected.and_then(|n| self.templates.iter().position(|t| t.name == n));
                 self.offer = None;
+                self.row = Row::Start;
             }
-            Ok(None) => self.offer = None,
+            Ok(None) => {
+                self.offer = None;
+                self.row = Row::Start;
+            }
             Err(_) => self.message = Some("Couldn't save the template".to_string()),
         }
     }
@@ -140,17 +264,8 @@ impl Home {
         self.template.and_then(|i| self.templates.get(i))
     }
 
-    fn choose(&mut self, app: &mut App) {
-        if self.cursor == 0 {
-            match self.devices.get(self.device) {
-                Some(input) => {
-                    app.start_session(input, self.selected_template());
-                }
-                None => self.message = Some("No input device found".to_string()),
-            }
-            return;
-        }
-        let Some(entry) = self.sessions.get(self.cursor - 1) else {
+    fn open(&mut self, app: &mut App) {
+        let Some(entry) = self.sessions.get(self.cursor) else {
             return;
         };
         if let Err(err) = dispatch(Action::OpenSession(entry.dir.clone()), app) {
@@ -179,12 +294,10 @@ impl Home {
                 Constraint::Length(1),         // tagline
                 Constraint::Length(1),         // decoration
                 Constraint::Length(1),         // spacer
-                Constraint::Length(4),         // new session
-                Constraint::Length(1),         // spacer
-                Constraint::Length(1),         // "Recent sessions"
-                Constraint::Min(1),            // session list
+                Constraint::Max(PANEL_HEIGHT), // panels
                 Constraint::Length(1),         // message
                 Constraint::Length(1),         // hints
+                Constraint::Min(0),            // rest
             ])
             .split(outer[0]);
 
@@ -194,13 +307,9 @@ impl Home {
         render_centered_line(frame, chunks[2], TAGLINE, Color::Cyan);
         render_centered_line(frame, chunks[3], DECORATION, dim);
 
-        let column = |area: Rect| center_rect(area, CONTENT_WIDTH, area.height);
-        frame.render_widget(Paragraph::new(self.new_session_lines()), column(chunks[5]));
-        frame.render_widget(
-            Paragraph::new(Line::styled("Recent sessions", Style::default().fg(dim))),
-            column(chunks[7]),
-        );
-        self.draw_sessions(frame, column(chunks[8]));
+        let (new_area, open_area) = panel_areas(chunks[5]);
+        self.draw_new_session(frame, new_area);
+        self.draw_sessions(frame, open_area);
         if let Some(message) = &self.message {
             frame.render_widget(
                 Paragraph::new(Line::styled(
@@ -208,23 +317,71 @@ impl Home {
                     Style::default().fg(Color::Yellow),
                 ))
                 .centered(),
-                chunks[9],
+                chunks[6],
             );
         }
-        frame.render_widget(Paragraph::new(hints()).centered(), chunks[10]);
+        frame.render_widget(Paragraph::new(self.hints()).centered(), chunks[7]);
         render_centered_line(frame, outer[1], &status_bar_text(), dim);
     }
 
-    fn new_session_lines(&self) -> Vec<Line<'static>> {
-        let focused = self.cursor == 0;
-        let pointer = if focused { "▸ " } else { "  " };
-        let title_style = if focused {
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
+    /// Draws a panel's frame, highlighted when it has focus, and
+    /// returns its inside.
+    fn panel(&self, frame: &mut Frame, area: Rect, title: &str, side: Side) -> Rect {
+        let focused = self.side == side;
+        let (border, title_style) = if focused {
+            let cyan = Style::default().fg(Color::Cyan);
+            (cyan, cyan.add_modifier(Modifier::BOLD))
         } else {
-            Style::default()
+            let dim = Style::default().fg(Color::DarkGray);
+            (dim, dim)
         };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(border)
+            .title(Span::styled(format!(" {title} "), title_style))
+            .padding(Padding::new(1, 1, 1, 0));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        inner
+    }
+
+    fn draw_new_session(&self, frame: &mut Frame, area: Rect) {
+        if let Some(choosing) = &self.choosing {
+            let title = match choosing.field {
+                Field::Input => "New session › Input",
+                Field::Template => "New session › Template",
+            };
+            let inner = self.panel(frame, area, title, Side::New);
+            let labels: Vec<String> = match choosing.field {
+                Field::Input => self.devices.iter().map(device_label).collect(),
+                Field::Template => std::iter::once("none".to_string())
+                    .chain(self.templates.iter().map(|t| t.name.clone()))
+                    .collect(),
+            };
+            let items: Vec<ListItem> = labels
+                .iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let width = (inner.width as usize).saturating_sub(2);
+                    ListItem::new(pointer_line(
+                        &truncate_with_ellipsis(label, width),
+                        i == choosing.cursor,
+                    ))
+                })
+                .collect();
+            let total = items.len();
+            let offset = draw_list(
+                frame,
+                inner,
+                items,
+                choosing.cursor,
+                &choosing.scroll_offset,
+            );
+            draw_more(frame, area, offset, inner.height as usize, total);
+            return;
+        }
+        let inner = self.panel(frame, area, "New session", Side::New);
+        let width = inner.width as usize;
         let input = self
             .devices
             .get(self.device)
@@ -232,67 +389,141 @@ impl Home {
         let template = self
             .selected_template()
             .map_or_else(|| "none".to_string(), |t| t.name.clone());
+        let focused = |row| self.side == Side::New && self.row == row;
         let mut lines = vec![
-            Line::from(vec![
-                Span::styled(pointer, Style::default().fg(Color::Cyan)),
-                Span::styled("New session", title_style),
-            ]),
-            setting_line("Input", input, "D"),
-            setting_line("Template", template, "T"),
+            setting_line("Input", &input, focused(Row::Input), width),
+            setting_line("Template", &template, focused(Row::Template), width),
         ];
         if let Some(name) = &self.offer {
-            lines.push(offer_line(name));
+            lines.push(offer_line(name, focused(Row::UpdateTemplate), width));
         }
-        lines
+        lines.push(Line::default());
+        lines.push(pointer_line("Start session", focused(Row::Start)));
+        frame.render_widget(Paragraph::new(lines), inner);
     }
 
     fn draw_sessions(&self, frame: &mut Frame, area: Rect) {
+        let inner = self.panel(frame, area, "Open session", Side::Open);
         if self.sessions.is_empty() {
-            frame.render_widget(Paragraph::new(dim_status("No saved sessions yet.")), area);
+            frame.render_widget(Paragraph::new(dim_status("No saved sessions yet.")), inner);
             return;
         }
         let items: Vec<ListItem> = self
             .sessions
             .iter()
             .enumerate()
-            .map(|(i, entry)| ListItem::new(entry_line(entry, self.cursor == i + 1, false)))
+            .map(|(i, entry)| {
+                let focused = self.side == Side::Open && self.cursor == i;
+                ListItem::new(entry_line(entry, focused, false))
+            })
             .collect();
-        let mut state = ListState::default()
-            .with_selected(self.cursor.checked_sub(1))
-            .with_offset(self.scroll_offset.get());
-        frame.render_stateful_widget(List::new(items), area, &mut state);
-        self.scroll_offset.set(state.offset());
+        let total = items.len();
+        let offset = draw_list(frame, inner, items, self.cursor, &self.scroll_offset);
+        draw_more(frame, area, offset, inner.height as usize, total);
+    }
+
+    fn hints(&self) -> Line<'static> {
+        let mut spans = Vec::new();
+        if self.choosing.is_some() {
+            spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
+            spans.extend(key_hint("Enter", "choose  ", Color::Cyan));
+            spans.extend(key_hint("Esc", "back", Color::Cyan));
+            return Line::from(spans);
+        }
+        spans.extend(key_hint("←→", "side  ", Color::Cyan));
+        spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
+        let enter = match (self.side, self.row) {
+            (Side::Open, _) => "open  ",
+            (Side::New, Row::Start) => "start  ",
+            (Side::New, Row::UpdateTemplate) => "update  ",
+            (Side::New, _) => "change  ",
+        };
+        spans.extend(key_hint("Enter", enter, Color::Cyan));
+        spans.extend(key_hint("Q", "quit", Color::Cyan));
+        Line::from(spans)
     }
 }
 
-fn setting_line(label: &str, value: String, key: &str) -> Line<'static> {
-    const INDENT: &str = "    ";
-    let hint_width = key.len() + " change".len() + 2;
-    let budget = CONTENT_WIDTH as usize - INDENT.len() - LABEL_WIDTH - hint_width - 2;
-    let value = truncate_with_ellipsis(&value, budget);
-    let mut spans = vec![
-        Span::raw(INDENT),
-        Span::styled(
-            format!("{label:<LABEL_WIDTH$}"),
-            Style::default().fg(Color::DarkGray),
-        ),
-        Span::raw(format!("{value}  ")),
-    ];
-    spans.extend(key_hint(key, "change", Color::Cyan));
-    Line::from(spans)
+/// Renders `items` scrolled to keep `cursor` in view and returns the
+/// first visible item.
+fn draw_list(
+    frame: &mut Frame,
+    area: Rect,
+    items: Vec<ListItem>,
+    cursor: usize,
+    scroll_offset: &Cell<usize>,
+) -> usize {
+    let mut state = ListState::default()
+        .with_selected(Some(cursor))
+        .with_offset(scroll_offset.get());
+    frame.render_stateful_widget(List::new(items), area, &mut state);
+    scroll_offset.set(state.offset());
+    state.offset()
 }
 
-fn offer_line(name: &str) -> Line<'static> {
-    let name = truncate_with_ellipsis(name, 24);
-    let mut spans = vec![
-        Span::raw("    "),
-        Span::styled(
-            format!("Last session changed \u{201c}{name}\u{201d}  "),
-            Style::default().fg(Color::Yellow),
-        ),
-    ];
-    spans.extend(key_hint("U", "update template", Color::Cyan));
-    Line::from(spans)
+/// Says on the panel's borders how many items are above and below
+/// what's showing.
+fn draw_more(frame: &mut Frame, panel: Rect, offset: usize, visible: usize, total: usize) {
+    let style = Style::default().fg(Color::DarkGray);
+    let below = total.saturating_sub(offset + visible);
+    let buf = frame.buffer_mut();
+    for (count, glyph, y) in [
+        (offset, "↑", panel.y),
+        (below, "↓", panel.bottom().saturating_sub(1)),
+    ] {
+        if count == 0 {
+            continue;
+        }
+        let text = format!(" {glyph} {count} more ");
+        let x = panel
+            .right()
+            .saturating_sub(text.chars().count() as u16 + 2);
+        buf.set_string(x, y, text, style);
+    }
+}
+
+fn pointer_line(text: &str, focused: bool) -> Line<'static> {
+    let (pointer, style) = if focused {
+        let cyan = Style::default().fg(Color::Cyan);
+        ("▸ ", cyan.add_modifier(Modifier::BOLD))
+    } else {
+        ("  ", Style::default())
+    };
+    Line::from(vec![
+        Span::styled(pointer, Style::default().fg(Color::Cyan)),
+        Span::styled(text.to_string(), style),
+    ])
+}
+
+fn setting_line(label: &str, value: &str, focused: bool, width: usize) -> Line<'static> {
+    let budget = width.saturating_sub(2 + LABEL_WIDTH + 2);
+    let value = truncate_with_ellipsis(value, budget);
+    let (pointer, label_style) = if focused {
+        let cyan = Style::default().fg(Color::Cyan);
+        ("▸ ", cyan.add_modifier(Modifier::BOLD))
+    } else {
+        ("  ", Style::default().fg(Color::DarkGray))
+    };
+    Line::from(vec![
+        Span::styled(pointer, Style::default().fg(Color::Cyan)),
+        Span::styled(format!("{label:<LABEL_WIDTH$}"), label_style),
+        Span::raw(value),
+        Span::styled(" ›", Style::default().fg(Color::DarkGray)),
+    ])
+}
+
+fn offer_line(name: &str, focused: bool, width: usize) -> Line<'static> {
+    let budget = width.saturating_sub(2 + "Update template \u{201c}\u{201d}".chars().count());
+    let name = truncate_with_ellipsis(name, budget);
+    let pointer = if focused { "▸ " } else { "  " };
+    let mut style = Style::default().fg(Color::Yellow);
+    if focused {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    Line::from(vec![
+        Span::styled(pointer, Style::default().fg(Color::Cyan)),
+        Span::styled(format!("Update template \u{201c}{name}\u{201d}"), style),
+    ])
 }
 
 fn device_label(device: &DeviceInfo) -> String {
@@ -304,29 +535,10 @@ fn device_label(device: &DeviceInfo) -> String {
     )
 }
 
-fn hints() -> Line<'static> {
-    let mut spans = Vec::new();
-    spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
-    spans.extend(key_hint("Enter", "start or open  ", Color::Cyan));
-    spans.extend(key_hint("D", "input  ", Color::Cyan));
-    spans.extend(key_hint("T", "template  ", Color::Cyan));
-    spans.extend(key_hint("Q", "quit", Color::Cyan));
-    Line::from(spans)
-}
-
 /// Where the item called `name` is, if it's still there.
 fn index_named<T>(items: &[T], name: Option<&str>, name_of: fn(&T) -> &str) -> Option<usize> {
     let name = name?;
     items.iter().position(|item| name_of(item) == name)
-}
-
-/// None, then each template in turn, then None again.
-fn next_template(current: Option<usize>, count: usize) -> Option<usize> {
-    match current {
-        None if count > 0 => Some(0),
-        Some(i) if i + 1 < count => Some(i + 1),
-        _ => None,
-    }
 }
 
 fn render_centered_line(frame: &mut Frame, area: Rect, text: &str, color: Color) {
@@ -342,14 +554,21 @@ fn status_bar_text() -> String {
     )
 }
 
-fn center_rect(area: Rect, width: u16, height: u16) -> Rect {
-    let width = width.min(area.width);
-    let height = height.min(area.height);
-    Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
+/// Two equal panels side by side, centred, or stacked when there
+/// isn't room for both.
+fn panel_areas(area: Rect) -> (Rect, Rect) {
+    if area.width < MIN_PANEL_WIDTH * 2 + PANEL_GAP {
+        let [new, open] = Layout::vertical([Constraint::Length(6), Constraint::Min(3)])
+            .spacing(1)
+            .areas(area);
+        return (new, open);
+    }
+    let panel = ((area.width - PANEL_GAP) / 2).min(MAX_PANEL_WIDTH);
+    let total = panel * 2 + PANEL_GAP;
+    let left = area.x + (area.width - total) / 2;
+    (
+        Rect::new(left, area.y, panel, area.height),
+        Rect::new(left + panel + PANEL_GAP, area.y, panel, area.height),
     )
 }
 
@@ -376,14 +595,6 @@ fn draw_logo(frame: &mut Frame, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn templates_cycle_through_none() {
-        assert_eq!(next_template(None, 2), Some(0));
-        assert_eq!(next_template(Some(0), 2), Some(1));
-        assert_eq!(next_template(Some(1), 2), None);
-        assert_eq!(next_template(None, 0), None);
-    }
 
     #[test]
     fn the_remembered_item_is_found_by_name() {
