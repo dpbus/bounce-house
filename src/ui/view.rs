@@ -278,7 +278,7 @@ impl View {
     }
 }
 
-fn dim_buffer(frame: &mut Frame) {
+pub(crate) fn dim_buffer(frame: &mut Frame) {
     let buffer = frame.buffer_mut();
     let area = buffer.area;
     for y in area.y..area.bottom() {

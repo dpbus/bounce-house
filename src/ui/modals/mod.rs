@@ -18,7 +18,7 @@ pub use help::HelpModal;
 pub use load_template::LoadTemplateModal;
 pub use save_template::SaveTemplateModal;
 pub use session_picker::SessionPickerModal;
-pub use settings::SettingsModal;
+pub use settings::{Folder, SettingsModal};
 pub use takes::TakesModal;
 
 /// One of the centered modal overlays the user can open. View holds at
@@ -40,7 +40,7 @@ impl ActiveModal {
             ActiveModal::SaveTemplate(m) => m.handle_key(key, app, view),
             ActiveModal::LoadTemplate(m) => m.handle_key(key, app, view),
             ActiveModal::ChannelPicker(m) => m.handle_key(key, app, view),
-            ActiveModal::Settings(m) => m.handle_key(key, app, view),
+            ActiveModal::Settings(m) => m.handle_key(key, app),
             ActiveModal::Help(m) => m.handle_key(key, app, view),
             ActiveModal::Takes(m) => m.handle_key(key, app, view),
             ActiveModal::SessionPicker(m) => m.handle_key(key, app, view),
@@ -52,7 +52,7 @@ impl ActiveModal {
             ActiveModal::SaveTemplate(m) => m.draw(frame, app),
             ActiveModal::LoadTemplate(m) => m.draw(frame, app),
             ActiveModal::ChannelPicker(m) => m.draw(frame, app),
-            ActiveModal::Settings(m) => m.draw(frame, app),
+            ActiveModal::Settings(m) => m.draw(frame),
             ActiveModal::Help(m) => m.draw(frame, app),
             ActiveModal::Takes(m) => m.draw(frame, app),
             ActiveModal::SessionPicker(m) => m.draw(frame, app),

@@ -82,6 +82,15 @@ pub fn complete_folder(typed: &str) -> Completion {
     }
 }
 
+/// `path` with the home folder shown as `~`.
+pub fn tilde(path: &Path) -> String {
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf))
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
 /// Picks an unused MP3 path in `dir`. Sanitizes `name`, then appends
 /// `-2`, `-3`, ... until the path doesn't exist on disk.
 /// `own` is a file the caller is renaming: its path counts as free,
