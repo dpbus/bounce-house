@@ -15,7 +15,8 @@ const METER_WIDTH: usize = 3;
 /// already recorded in the session being reviewed.
 enum Strip<'a> {
     Live(&'a Channel),
-    Recorded(&'a Track),
+    /// With its place in the session's tracks, which its meter goes by.
+    Recorded(usize, &'a Track),
 }
 
 fn strips(app: &App) -> Vec<Strip<'_>> {
@@ -23,7 +24,13 @@ fn strips(app: &App) -> Vec<Strip<'_>> {
         Some(recorder) => recorder.scene.armed().map(Strip::Live).collect(),
         None => app
             .session()
-            .map(|s| s.tracks().iter().map(Strip::Recorded).collect())
+            .map(|s| {
+                s.tracks()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| Strip::Recorded(i, t))
+                    .collect()
+            })
             .unwrap_or_default(),
     }
 }
@@ -124,7 +131,7 @@ impl ChannelStrips {
         for (strip, area) in visible.iter().zip(strip_areas.iter()) {
             match strip {
                 Strip::Live(channel) => channel_strip(frame, *area, channel, app),
-                Strip::Recorded(track) => track_strip(frame, *area, track),
+                Strip::Recorded(i, track) => track_strip(frame, *area, *i, track, app),
             }
         }
     }
@@ -196,11 +203,20 @@ fn channel_strip(frame: &mut Frame, area: Rect, channel: &Channel, app: &App) {
     frame.render_widget(label, chunks[2]);
 }
 
-/// A recorded track: no arm state and no live level, just which input
-/// it came from and what it was called when it was recorded.
-fn track_strip(frame: &mut Frame, area: Rect, track: &Track) {
+/// A recorded track: which input it came from, what it was called when
+/// it was recorded, and its level while playing.
+fn track_strip(frame: &mut Frame, area: Rect, i: usize, track: &Track, app: &App) {
     let chunks = strip_chunks(area);
-    let meter = vertical_meter(0.0, None, METER_WIDTH, chunks[0].height as usize, true);
+    let meters = app.player().map(|p| &p.meters);
+    let level = meters.and_then(|m| m.display_levels().get(i).copied());
+    let peak = meters.and_then(|m| m.peak_holds().get(i).copied());
+    let meter = vertical_meter(
+        level.unwrap_or(0.0),
+        peak,
+        METER_WIDTH,
+        chunks[0].height as usize,
+        level.is_none(),
+    );
     frame.render_widget(
         Paragraph::new(meter).alignment(Alignment::Center),
         chunks[0],

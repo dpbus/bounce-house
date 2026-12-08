@@ -9,10 +9,18 @@ use std::time::Duration;
 
 use hound::{WavIntoSamples, WavReader};
 
+use crate::audio::levels::{LevelObservation, MAX_CHANNELS};
+
+/// Frames per level observation: about 10 ms at 48 kHz.
+const LEVEL_BLOCK_FRAMES: u32 = 512;
+/// Observations the UI can fall behind by before new ones are dropped.
+const LEVEL_BUFFER_CAPACITY: usize = 256;
+
 pub struct TrackReader {
     stop_signal: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
     played: Arc<AtomicU64>,
+    levels: rtrb::Consumer<LevelObservation>,
     reader_thread: Option<JoinHandle<()>>,
 }
 
@@ -28,6 +36,7 @@ impl TrackReader {
         let stop_signal = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(AtomicBool::new(false));
         let played = Arc::new(AtomicU64::new(0));
+        let (levels_producer, levels) = rtrb::RingBuffer::new(LEVEL_BUFFER_CAPACITY);
         let reader_thread = {
             let stop_signal = stop_signal.clone();
             let finished = finished.clone();
@@ -39,6 +48,10 @@ impl TrackReader {
                     stop_signal,
                     pushed: 0,
                     played,
+                    levels: levels_producer,
+                    track_peaks: vec![0.0; track_paths.len()],
+                    block_frames: 0,
+                    range_start: range.start,
                 };
                 reader.run(&track_paths, range);
                 finished.store(true, Ordering::Release);
@@ -48,6 +61,7 @@ impl TrackReader {
             stop_signal,
             finished,
             played,
+            levels,
             reader_thread: Some(reader_thread),
         }
     }
@@ -62,6 +76,13 @@ impl TrackReader {
     /// queued. Lags the speaker only by the device's own buffer.
     pub fn played_frames(&self) -> u64 {
         self.played.load(Ordering::Relaxed)
+    }
+
+    /// Each track's peak per block, tagged with the recording-relative
+    /// sample the block ends at. Runs ahead of the speaker by the
+    /// output's buffer.
+    pub fn levels(&mut self) -> &mut rtrb::Consumer<LevelObservation> {
+        &mut self.levels
     }
 }
 
@@ -81,6 +102,11 @@ struct DiskReader {
     /// Frames pushed so far.
     pushed: u64,
     played: Arc<AtomicU64>,
+    levels: rtrb::Producer<LevelObservation>,
+    /// Loudest sample per track in the block being read.
+    track_peaks: Vec<f32>,
+    block_frames: u32,
+    range_start: u64,
 }
 
 impl DiskReader {
@@ -93,7 +119,7 @@ impl DiskReader {
 
         while samples_left > 0 && !self.stopped() {
             while samples_left > 0 && self.producer.slots() >= self.out_channels {
-                let Some(sum) = mix_one_frame(&mut streams) else {
+                let Some(sum) = mix_one_frame(&mut streams, &mut self.track_peaks) else {
                     samples_left = 0;
                     break;
                 };
@@ -102,12 +128,32 @@ impl DiskReader {
                 }
                 samples_left -= 1;
                 self.pushed += 1;
+                self.block_frames += 1;
+                if self.block_frames == LEVEL_BLOCK_FRAMES {
+                    self.publish_levels();
+                }
             }
             self.publish_played();
             thread::sleep(Duration::from_millis(10));
         }
 
+        if self.block_frames > 0 {
+            self.publish_levels();
+        }
         self.wait_for_output_to_drain();
+    }
+
+    /// Sends the block's peaks, or drops them if the UI is behind.
+    fn publish_levels(&mut self) {
+        let mut channel_peaks = [0.0; MAX_CHANNELS];
+        for (slot, peak) in channel_peaks.iter_mut().zip(&mut self.track_peaks) {
+            *slot = std::mem::take(peak);
+        }
+        let _ = self.levels.push(LevelObservation {
+            sample: self.range_start + self.pushed,
+            channel_peaks,
+        });
+        self.block_frames = 0;
     }
 
     /// The output still holds up to a buffer's worth of audio after the
@@ -133,12 +179,13 @@ impl DiskReader {
     }
 }
 
-fn mix_one_frame(streams: &mut [TrackStream]) -> Option<f32> {
+fn mix_one_frame(streams: &mut [TrackStream], peaks: &mut [f32]) -> Option<f32> {
     let mut sum = 0.0_f32;
     let mut any_active = false;
-    for stream in streams {
+    for (stream, peak) in streams.iter_mut().zip(peaks) {
         if let Some(sample) = stream.next_sample() {
             sum += sample;
+            *peak = peak.max(sample.abs());
             any_active = true;
         }
     }
@@ -366,6 +413,32 @@ mod tests {
         assert!(eventually(|| reader.played_frames() == 1));
         drain_consumer(&mut consumer);
         assert!(eventually(|| reader.played_frames() == 4));
+    }
+
+    #[test]
+    fn levels_give_each_tracks_peak_per_block() {
+        let dir = tempdir().unwrap();
+        let quiet = dir.path().join("quiet.wav");
+        let loud = dir.path().join("loud.wav");
+        let frames = LEVEL_BLOCK_FRAMES as usize + 10;
+        write_mono_wav(&quiet, &vec![0.1; frames]);
+        let mut loud_samples = vec![0.0; frames];
+        loud_samples[3] = -0.8;
+        loud_samples[frames - 1] = 0.5;
+        write_mono_wav(&loud, &loud_samples);
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(frames * 4);
+        let mut reader = TrackReader::start(producer, 1, vec![quiet, loud], 0..u64::MAX);
+        drain_wait();
+        drain_consumer(&mut consumer);
+        assert!(eventually(|| reader.is_finished()));
+
+        let first = reader.levels().pop().expect("a full block");
+        assert_eq!(first.sample, u64::from(LEVEL_BLOCK_FRAMES));
+        assert_eq!(&first.channel_peaks[..2], &[0.1, 0.8]);
+        let rest = reader.levels().pop().expect("the last partial block");
+        assert_eq!(rest.sample, frames as u64);
+        assert_eq!(&rest.channel_peaks[..2], &[0.1, 0.5]);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use crate::audio::{DeviceFault, OpenError, OutputDevice};
 use crate::availability::Unavailable;
+use crate::meters::Meters;
 use crate::peak_map::ReviewPeaks;
 use crate::playback::Playback;
 use crate::session::Session;
@@ -15,6 +16,8 @@ pub struct Player {
     /// Opened on first play, at the recording's rate.
     output: Option<OutputDevice>,
     playback: Option<Playback>,
+    /// One per recorded track, in the session's track order.
+    pub meters: Meters,
 }
 
 impl Player {
@@ -24,6 +27,7 @@ impl Player {
             past_session,
             output: None,
             playback: None,
+            meters: Meters::new(0),
         }
     }
 
@@ -62,6 +66,10 @@ impl Player {
             })?,
         };
         let output = self.output.insert(output);
+        let tracks = session.tracks().len();
+        if self.meters.display_levels().len() != tracks {
+            self.meters = Meters::new(tracks);
+        }
         self.playback = Some(Playback::start(output, session, range));
         Ok(())
     }
@@ -76,6 +84,10 @@ impl Player {
 
     pub fn tick(&mut self) {
         self.peaks.poll();
+        if let Some(playback) = &mut self.playback {
+            playback.meter(&mut self.meters);
+        }
+        self.meters.decay();
         if self.playback.as_ref().is_some_and(Playback::is_finished) {
             self.playback = None;
         }
