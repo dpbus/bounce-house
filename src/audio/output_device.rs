@@ -103,6 +103,11 @@ impl OutputDevice {
         &self.faults
     }
 
+    /// Closes the device, keeping what it reported for showing later.
+    pub fn close(self) -> Faults {
+        self.faults
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

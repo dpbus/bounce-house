@@ -1,4 +1,6 @@
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use cpal::StreamError;
@@ -42,11 +44,20 @@ impl fmt::Display for DeviceFault {
 }
 
 /// The faults one device has reported, waiting to be shown.
-pub struct Faults(Receiver<DeviceFault>);
+pub struct Faults {
+    received: Receiver<DeviceFault>,
+    lost: Arc<AtomicBool>,
+}
 
 impl Faults {
     pub fn drain(&self) -> impl Iterator<Item = DeviceFault> + '_ {
-        self.0.try_iter()
+        self.received.try_iter()
+    }
+
+    /// Whether the device has gone away, whether or not that fault has
+    /// been shown yet.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
     }
 }
 
@@ -54,11 +65,19 @@ impl Faults {
 /// arrive.
 pub(super) fn fault_channel(device: &str) -> (impl FnMut(StreamError) + Send + 'static, Faults) {
     let (tx, rx) = mpsc::channel();
+    let lost = Arc::new(AtomicBool::new(false));
     let device = device.to_string();
-    let on_error = move |err: StreamError| {
-        let _ = tx.send(DeviceFault::from_stream_error(&device, &err));
+    let on_error = {
+        let lost = lost.clone();
+        move |err: StreamError| {
+            let fault = DeviceFault::from_stream_error(&device, &err);
+            if fault.kind == FaultKind::Disconnected {
+                lost.store(true, Ordering::Relaxed);
+            }
+            let _ = tx.send(fault);
+        }
     };
-    (on_error, Faults(rx))
+    (on_error, Faults { received: rx, lost })
 }
 
 #[cfg(test)]
@@ -74,5 +93,15 @@ mod tests {
         let messages: Vec<String> = faults.drain().map(|f| f.to_string()).collect();
         assert_eq!(messages, ["Apollo disconnected", "Apollo dropped audio"]);
         assert_eq!(faults.drain().count(), 0);
+    }
+
+    #[test]
+    fn a_disconnect_marks_the_device_lost_even_once_shown() {
+        let (mut on_error, faults) = fault_channel("Apollo");
+        on_error(StreamError::BufferUnderrun);
+        assert!(!faults.lost());
+        on_error(StreamError::DeviceNotAvailable);
+        faults.drain().for_each(drop);
+        assert!(faults.lost());
     }
 }

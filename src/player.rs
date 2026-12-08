@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::audio::{DeviceFault, OpenError, OutputDevice};
+use crate::audio::{DeviceFault, Faults, OpenError, OutputDevice};
 use crate::availability::Unavailable;
 use crate::meters::Meters;
 use crate::peak_map::ReviewPeaks;
@@ -22,6 +22,8 @@ pub struct Player {
     position: u64,
     /// The recording's end.
     length: u64,
+    /// What an output that went away reported, until it's been shown.
+    lost_output: Option<Faults>,
 }
 
 /// Where to move the playhead.
@@ -45,6 +47,7 @@ impl Player {
             meters: Meters::new(0),
             position: 0,
             length,
+            lost_output: None,
         }
     }
 
@@ -142,11 +145,20 @@ impl Player {
     }
 
     pub fn drain_faults(&self) -> impl Iterator<Item = DeviceFault> + '_ {
-        self.output.iter().flat_map(|o| o.faults().drain())
+        self.lost_output
+            .iter()
+            .chain(self.output.iter().map(OutputDevice::faults))
+            .flat_map(Faults::drain)
     }
 
     pub fn tick(&mut self) {
         self.peaks.poll();
+        // A lost output is let go, so the next play opens whatever the
+        // default is then.
+        if self.output.as_ref().is_some_and(|o| o.faults().lost()) {
+            self.pause();
+            self.lost_output = self.output.take().map(OutputDevice::close);
+        }
         if let Some(playback) = &mut self.playback {
             playback.meter(&mut self.meters);
         }
