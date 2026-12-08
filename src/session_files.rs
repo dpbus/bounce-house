@@ -10,8 +10,8 @@ const SESSION_FILE: &str = "session.toml";
 const PEAK_MAP_FILE: &str = "session.peaks";
 
 /// Where a session lives on disk: its folder of tracks and saved state,
-/// and its folder of bounces. Worked out from the settings and the
-/// session's name, never saved.
+/// and its folder of bounces. The bounces folder comes from the
+/// settings unless the session has its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionFiles {
     dir: PathBuf,
@@ -25,6 +25,11 @@ impl SessionFiles {
             dir,
             bounces: settings.bounces_dir.join(name),
         }
+    }
+
+    /// The same session, bouncing to `bounces` instead.
+    pub fn bouncing_to(self, bounces: PathBuf) -> Self {
+        SessionFiles { bounces, ..self }
     }
 
     pub fn dir(&self) -> &Path {

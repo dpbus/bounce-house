@@ -26,6 +26,10 @@ pub struct Session {
     /// The template it was started from, by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     template: Option<String>,
+    /// Where its takes bounce to, fixed when it starts so changing the
+    /// setting later doesn't split a session's MP3s across folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bounces: Option<PathBuf>,
     #[serde(skip)]
     files: SessionFiles,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +49,7 @@ impl Session {
             name,
             created_at: Some(now),
             template: None,
+            bounces: Some(files.bounces().to_path_buf()),
             files,
             tracks: Vec::new(),
             end_sample: None,
@@ -52,14 +57,19 @@ impl Session {
         }
     }
 
-    /// Reads the session saved in `dir`. Paths aren't stored in the
-    /// file: `dir` is where it was found, and the bounces folder is
-    /// derived as in `new`.
+    /// Reads the session saved in `dir`, which is where it was found.
+    /// One saved before sessions kept their bounces folder takes the
+    /// settings' and keeps it from then on.
     pub fn load(dir: &Path, settings: &Settings) -> io::Result<Self> {
         let text = fs::read_to_string(session_file_in(dir))?;
         let mut session: Session =
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        session.files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
+        let files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
+        session.files = match &session.bounces {
+            Some(bounces) => files.bouncing_to(bounces.clone()),
+            None => files,
+        };
+        session.bounces = Some(session.files.bounces().to_path_buf());
         if session.created_at.is_none() {
             session.created_at = created_from_name(&session.name);
         }
@@ -777,6 +787,36 @@ mod tests {
             saved.recording_track_paths()
         );
         assert_eq!(loaded.timeline().takes()[0].name, "Verse");
+    }
+
+    #[test]
+    fn a_session_keeps_its_bounces_folder_when_the_setting_changes() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let saved = saved_session_in(dir.path());
+        let moved = Settings {
+            bounces_dir: dir.path().join("elsewhere"),
+            ..settings.clone()
+        };
+
+        let loaded = Session::load(saved.dir(), &moved).expect("load");
+
+        assert_eq!(loaded.files().bounces(), saved.files().bounces());
+    }
+
+    #[test]
+    fn an_older_session_bounces_to_the_setting_and_then_keeps_it() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut saved = saved_session_in(dir.path());
+        saved.bounces = None;
+        saved.persist();
+
+        let loaded = Session::load(saved.dir(), &settings).expect("load");
+
+        let expected = settings.bounces_dir.join(&saved.name);
+        assert_eq!(loaded.files().bounces(), expected);
+        assert_eq!(loaded.bounces.as_deref(), Some(expected.as_path()));
     }
 
     fn write_track(path: &Path, frames: usize) {
