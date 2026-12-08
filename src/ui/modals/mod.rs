@@ -18,7 +18,7 @@ pub use help::HelpModal;
 pub use load_template::LoadTemplateModal;
 pub use save_template::SaveTemplateModal;
 pub use session_picker::SessionPickerModal;
-pub use settings::{Folder, SettingsModal};
+pub use settings::SettingsModal;
 pub use takes::TakesModal;
 
 /// One of the centered modal overlays the user can open. View holds at

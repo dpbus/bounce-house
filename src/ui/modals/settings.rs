@@ -15,7 +15,7 @@ use crate::ui::widgets::{input_with_cursor, key_hint, modal, truncate_with_ellip
 
 /// The three folders, in the order they're listed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Folder {
+enum Folder {
     Sessions,
     Bounces,
     Templates,
@@ -23,6 +23,9 @@ pub enum Folder {
 
 const FOLDERS: [Folder; 3] = [Folder::Sessions, Folder::Bounces, Folder::Templates];
 const LABEL_WIDTH: usize = 11;
+/// Darker than the labels, so each note reads as small print under
+/// its folder.
+const NOTE_GRAY: Color = Color::Indexed(240);
 const CONTENT_WIDTH: u16 = 72;
 // 2 rows per folder, then gap, message, error, gap, hints, plus margins.
 const CONTENT_HEIGHT: u16 = FOLDERS.len() as u16 * 2 + 5 + 2;
@@ -37,9 +40,9 @@ impl Folder {
     }
 }
 
-/// Where sessions record to, bounces go, and templates are kept. Tab
-/// completes folder names; each folder says whether it's there and how
-/// much room it has.
+/// Settings: for now, where sessions record to, bounces go, and
+/// templates are kept. Tab completes folder names; each folder says
+/// whether it's there and how much room it has.
 pub struct SettingsModal {
     bufs: [TextInput; 3],
     focused: usize,
@@ -53,17 +56,13 @@ pub struct SettingsModal {
 
 impl SettingsModal {
     pub fn new(settings: &Settings) -> Self {
-        Self::focused_on(settings, Folder::Sessions)
-    }
-
-    pub fn focused_on(settings: &Settings, folder: Folder) -> Self {
         Self {
             bufs: [
                 TextInput::with_value(&tilde(&settings.sessions_dir)),
                 TextInput::with_value(&tilde(&settings.bounces_dir)),
                 TextInput::with_value(&tilde(&settings.templates_dir)),
             ],
-            focused: FOLDERS.iter().position(|f| *f == folder).unwrap_or(0),
+            focused: 0,
             sessions_dir: settings.sessions_dir.clone(),
             sessions_there: session::list(settings).map_or(0, |s| s.len()),
             matches: None,
@@ -113,7 +112,7 @@ impl SettingsModal {
     }
 
     pub fn draw(&self, frame: &mut Frame) {
-        let inner = modal(frame, "Folders", CONTENT_WIDTH, CONTENT_HEIGHT);
+        let inner = modal(frame, "Settings", CONTENT_WIDTH, CONTENT_HEIGHT);
         let width = inner.width.saturating_sub(2) as usize;
         let mut lines = Vec::new();
         for (i, folder) in FOLDERS.iter().enumerate() {
@@ -129,8 +128,9 @@ impl SettingsModal {
                     *folder != Folder::Templates,
                 ),
             };
+            let style = note.style;
             let mut indented = vec![Span::raw(" ".repeat(LABEL_WIDTH))];
-            indented.extend(note.spans);
+            indented.extend(note.spans.into_iter().map(|span| span.patch_style(style)));
             lines.push(Line::from(indented));
         }
         lines.push(Line::default());
@@ -169,7 +169,7 @@ impl SettingsModal {
 /// Whether `path` is there, and, where audio goes, how much room its
 /// disk has.
 fn folder_note(path: &Path, with_room: bool) -> Line<'static> {
-    let dim = Style::default().fg(Color::DarkGray);
+    let dim = Style::default().fg(NOTE_GRAY);
     if path.as_os_str().is_empty() {
         return Line::styled("needs a folder", Style::default().fg(Color::Yellow));
     }

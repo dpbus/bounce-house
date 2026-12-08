@@ -17,8 +17,8 @@ use crate::template::Template;
 use crate::ui::ModalOutcome;
 use crate::ui::footer::quit_prompt;
 use crate::ui::input::Outcome;
+use crate::ui::modals::SettingsModal;
 use crate::ui::modals::session_picker::{SessionEntry, TakeSummary, entry_line, error_message};
-use crate::ui::modals::{Folder, SettingsModal};
 use crate::ui::view::dim_buffer;
 use crate::ui::widgets::{
     bounce_status_span, dim_status, key_hint, take_color, truncate_with_ellipsis,
@@ -58,8 +58,6 @@ enum Row {
     Input,
     Template,
     UpdateTemplate,
-    Sessions,
-    Bounces,
     Start,
 }
 
@@ -85,7 +83,6 @@ pub struct Home {
     template: Option<usize>,
     templates_dir: PathBuf,
     sessions_dir: PathBuf,
-    bounces_dir: PathBuf,
     /// On the disk sessions record to.
     free_bytes: Option<u64>,
     /// Newest first.
@@ -99,8 +96,8 @@ pub struct Home {
     confirm_quit: bool,
     /// The template the last session changed, while it can be updated.
     offer: Option<String>,
-    /// The Folders screen, open over the panels.
-    folders: Option<SettingsModal>,
+    /// The Settings screen, open over the panels.
+    settings: Option<SettingsModal>,
 }
 
 impl Home {
@@ -134,7 +131,6 @@ impl Home {
             template,
             templates_dir: app.settings.templates_dir.clone(),
             sessions_dir: app.settings.sessions_dir.clone(),
-            bounces_dir: app.settings.bounces_dir.clone(),
             free_bytes: disk_space::free_bytes(&app.settings.sessions_dir),
             sessions,
             side: Side::New,
@@ -145,7 +141,7 @@ impl Home {
             message,
             confirm_quit: false,
             offer: app.template_offer.as_ref().map(|t| t.name.clone()),
-            folders: None,
+            settings: None,
         }
     }
 
@@ -157,7 +153,6 @@ impl Home {
         self.template = fresh.template;
         self.templates_dir = fresh.templates_dir;
         self.sessions_dir = fresh.sessions_dir;
-        self.bounces_dir = fresh.bounces_dir;
         self.free_bytes = fresh.free_bytes;
         self.sessions = fresh.sessions;
         self.message = fresh.message;
@@ -176,9 +171,9 @@ impl Home {
             return Outcome::Continue;
         }
         self.message = None;
-        if let Some(folders) = &mut self.folders {
-            if matches!(folders.handle_key(key, app), ModalOutcome::Close) {
-                self.folders = None;
+        if let Some(settings) = &mut self.settings {
+            if matches!(settings.handle_key(key, app), ModalOutcome::Close) {
+                self.settings = None;
                 self.refresh_folders(app);
             }
             return Outcome::Continue;
@@ -195,7 +190,7 @@ impl Home {
             KeyCode::Up | KeyCode::Char('k') => self.move_by(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_by(1),
             KeyCode::Char('b' | 'B') if self.side == Side::Open => self.reveal_bounces(),
-            KeyCode::Char(',') => self.open_folders(app, Folder::Sessions),
+            KeyCode::Char(',') => self.open_settings(app),
             KeyCode::Enter => match self.side {
                 Side::New => self.activate(app),
                 Side::Open => self.open(app),
@@ -255,12 +250,12 @@ impl Home {
         if self.offer.is_some() {
             rows.push(Row::UpdateTemplate);
         }
-        rows.extend([Row::Sessions, Row::Bounces, Row::Start]);
+        rows.push(Row::Start);
         rows
     }
 
-    fn open_folders(&mut self, app: &App, folder: Folder) {
-        self.folders = Some(SettingsModal::focused_on(&app.settings, folder));
+    fn open_settings(&mut self, app: &App) {
+        self.settings = Some(SettingsModal::new(&app.settings));
     }
 
     fn activate(&mut self, app: &mut App) {
@@ -271,8 +266,6 @@ impl Home {
             Row::Input => self.choose(Field::Input, self.device),
             Row::Template => self.choose(Field::Template, self.template.map_or(0, |i| i + 1)),
             Row::UpdateTemplate => self.update_template(app),
-            Row::Sessions => self.open_folders(app, Folder::Sessions),
-            Row::Bounces => self.open_folders(app, Folder::Bounces),
             Row::Start => match self.devices.get(self.device) {
                 Some(input) => {
                     if let Err(err) = app.start_session(input, self.selected_template()) {
@@ -568,10 +561,19 @@ impl Home {
             );
         }
         frame.render_widget(Paragraph::new(self.hints()).centered(), chunks[7]);
-        render_centered_line(frame, outer[1], &status_bar_text(), dim);
-        if let Some(folders) = &self.folders {
+        let [folder_area, version_area] =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)]).areas(outer[1]);
+        frame.render_widget(
+            Paragraph::new(Line::styled(tilde(&self.sessions_dir), dim)),
+            folder_area,
+        );
+        frame.render_widget(
+            Paragraph::new(Line::styled(status_bar_text(), dim)).right_aligned(),
+            version_area,
+        );
+        if let Some(settings) = &self.settings {
             dim_buffer(frame);
-            folders.draw(frame);
+            settings.draw(frame);
         }
     }
 
@@ -662,24 +664,10 @@ impl Home {
         }
         top.push(Line::default());
 
-        let mut records = vec![
-            Line::default(),
-            setting_line(
-                "Records to",
-                &tilde(&self.sessions_dir),
-                focused(Row::Sessions),
-                width,
-            ),
-        ];
+        let mut records = vec![Line::default()];
         if let Some((text, color)) = self.room(device) {
-            records.push(detail_line(&text, color, width));
+            records.push(label_line("Disk", &text, color, width));
         }
-        records.push(setting_line(
-            "Bounces to",
-            &tilde(&self.bounces_dir),
-            focused(Row::Bounces),
-            width,
-        ));
 
         let [top_area, armed_area, records_area, start_area] = Layout::vertical([
             Constraint::Length(top.len() as u16),
@@ -767,6 +755,7 @@ impl Home {
             (Side::New, _) => "change  ",
         };
         spans.extend(key_hint("Enter", enter, Color::Cyan));
+        spans.extend(key_hint(",", "settings  ", Color::Cyan));
         spans.extend(key_hint("Q", "quit", Color::Cyan));
         Line::from(spans)
     }
@@ -937,6 +926,18 @@ fn channel_name(channel: &Channel) -> String {
 }
 
 /// A line under a setting, lined up with its value.
+/// A labelled line that isn't a choice, like the room left on disk.
+fn label_line(label: &str, text: &str, color: Color, width: usize) -> Line<'static> {
+    let text = truncate_with_ellipsis(text, width.saturating_sub(2 + LABEL_WIDTH));
+    Line::from(vec![
+        Span::styled(
+            format!("  {label:<LABEL_WIDTH$}"),
+            Style::default().fg(Color::DarkGray),
+        ),
+        Span::styled(text, Style::default().fg(color)),
+    ])
+}
+
 fn detail_line(text: &str, color: Color, width: usize) -> Line<'static> {
     let indent = 2 + LABEL_WIDTH;
     let text = truncate_with_ellipsis(text, width.saturating_sub(indent));
