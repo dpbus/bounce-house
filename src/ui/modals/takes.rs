@@ -18,8 +18,8 @@ use crate::ui::widgets::{
     take_color, truncate_with_ellipsis,
 };
 
-/// Fits "112:30 – 115:02", long enough for a multi-hour practice.
-const SPAN_WIDTH: usize = 15;
+/// Fits "1:52:30 – 1:55:02", long enough for a multi-hour practice.
+const SPAN_WIDTH: usize = 17;
 const NAME_WIDTH: usize = 40;
 /// Take names quoted in the merge message line.
 const MESSAGE_NAME_WIDTH: usize = 14;
@@ -504,9 +504,13 @@ fn quoted(name: &str) -> String {
     format!("\"{}\"", truncate_with_ellipsis(name, MESSAGE_NAME_WIDTH))
 }
 
+/// The part's start and end, each padded to the longest time in the
+/// session so the dashes line up down the list.
 fn span_cell(timeline: &Timeline, start_sample: u64, end_sample: u64) -> Span<'static> {
+    let last = timeline.segments().last().map_or(0, |(_, end)| end);
+    let w = hmmss(timeline.secs_at(last)).len();
     let text = format!(
-        "{} – {}",
+        "{:>w$} – {:>w$}",
         hmmss(timeline.secs_at(start_sample)),
         hmmss(timeline.secs_at(end_sample))
     );
