@@ -154,10 +154,10 @@ pub enum Group {
 
 pub const HELP_GROUPS: [(Group, &str); 6] = [
     (Group::Recording, "Recording"),
-    (Group::Playback, "Playback"),
     (Group::Sessions, "Sessions"),
     (Group::Templates, "Templates"),
     (Group::Channels, "Channels"),
+    (Group::Playback, "Playback"),
     (Group::App, "App"),
 ];
 
@@ -309,10 +309,7 @@ pub const BINDINGS: &[Binding] = &[
         modes: ALWAYS,
         action: KeyAction::NameSegment,
         footer: Some("name take"),
-        help: Some((
-            Group::Recording,
-            "name or rename the last take, or in review the one at the playhead",
-        )),
+        help: Some((Group::Recording, "name or rename the take you're on")),
     },
     Binding {
         keys: &[key('l')],
