@@ -29,6 +29,11 @@ impl Playback {
         &self.range
     }
 
+    /// Where the listener is, in recording-relative samples.
+    pub fn position(&self) -> u64 {
+        (self.range.start + self.reader.played_frames()).min(self.range.end)
+    }
+
     pub fn is_finished(&self) -> bool {
         self.reader.is_finished()
     }

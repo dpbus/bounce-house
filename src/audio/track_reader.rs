@@ -3,7 +3,7 @@ use std::io::BufReader;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use hound::{WavIntoSamples, WavReader};
 pub struct TrackReader {
     stop_signal: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
+    played: Arc<AtomicU64>,
     reader_thread: Option<JoinHandle<()>>,
 }
 
@@ -26,14 +27,18 @@ impl TrackReader {
     ) -> Self {
         let stop_signal = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(AtomicBool::new(false));
+        let played = Arc::new(AtomicU64::new(0));
         let reader_thread = {
             let stop_signal = stop_signal.clone();
             let finished = finished.clone();
+            let played = played.clone();
             thread::spawn(move || {
                 let reader = DiskReader {
                     producer,
                     out_channels: output_channel_count as usize,
                     stop_signal,
+                    pushed: 0,
+                    played,
                 };
                 reader.run(&track_paths, range);
                 finished.store(true, Ordering::Release);
@@ -42,6 +47,7 @@ impl TrackReader {
         TrackReader {
             stop_signal,
             finished,
+            played,
             reader_thread: Some(reader_thread),
         }
     }
@@ -50,6 +56,12 @@ impl TrackReader {
     /// played it, so callers can stop without cutting off the tail.
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::Acquire)
+    }
+
+    /// Frames the output has taken so far: pushed, less what's still
+    /// queued. Lags the speaker only by the device's own buffer.
+    pub fn played_frames(&self) -> u64 {
+        self.played.load(Ordering::Relaxed)
     }
 }
 
@@ -66,6 +78,9 @@ struct DiskReader {
     producer: rtrb::Producer<f32>,
     out_channels: usize,
     stop_signal: Arc<AtomicBool>,
+    /// Frames pushed so far.
+    pushed: u64,
+    played: Arc<AtomicU64>,
 }
 
 impl DiskReader {
@@ -86,7 +101,9 @@ impl DiskReader {
                     self.producer.push(sum).expect("Failed to push to producer");
                 }
                 samples_left -= 1;
+                self.pushed += 1;
             }
+            self.publish_played();
             thread::sleep(Duration::from_millis(10));
         }
 
@@ -98,8 +115,17 @@ impl DiskReader {
     fn wait_for_output_to_drain(&self) {
         let capacity = self.producer.buffer().capacity();
         while self.producer.slots() < capacity && !self.stopped() {
+            self.publish_played();
             thread::sleep(Duration::from_millis(10));
         }
+        self.publish_played();
+    }
+
+    fn publish_played(&self) {
+        let capacity = self.producer.buffer().capacity();
+        let queued = (capacity - self.producer.slots()) / self.out_channels;
+        let played = self.pushed.saturating_sub(queued as u64);
+        self.played.store(played, Ordering::Relaxed);
     }
 
     fn stopped(&self) -> bool {
@@ -322,6 +348,24 @@ mod tests {
         drain_wait();
         assert_eq!(drain_consumer(&mut consumer), vec![0.1, 0.2]);
         assert!(eventually(|| reader.is_finished()));
+    }
+
+    #[test]
+    fn played_counts_frames_the_output_has_taken() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_mono_wav(&path, &[0.1, 0.2, 0.3, 0.4]);
+
+        let (producer, mut consumer) = rtrb::RingBuffer::<f32>::new(1024);
+        let reader = TrackReader::start(producer, 2, vec![path], ALL);
+        drain_wait();
+        assert_eq!(reader.played_frames(), 0, "nothing taken yet");
+
+        consumer.pop().unwrap();
+        consumer.pop().unwrap();
+        assert!(eventually(|| reader.played_frames() == 1));
+        drain_consumer(&mut consumer);
+        assert!(eventually(|| reader.played_frames() == 4));
     }
 
     #[test]

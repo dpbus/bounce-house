@@ -9,7 +9,9 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use crate::app::App;
 use crate::level_history::LevelSample;
 use crate::mode::Mode;
-use crate::peak_map::{PeakMap, ReviewPeaks, ScanStatus};
+use crate::peak_map::{PeakMap, ScanStatus};
+use crate::playback::Playback;
+use crate::player::Player;
 use crate::recorder::Recorder;
 use crate::ui::widgets::{
     BAND_GREEN, BAND_GREEN_DIM, BAND_RED, BAND_RED_DIM, BAND_YELLOW, BAND_YELLOW_DIM,
@@ -28,7 +30,7 @@ struct MarkerColumn {
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     match app.deck().map(|d| &d.mode) {
-        Some(Mode::Review(player)) => draw_review(frame, area, app, &player.peaks),
+        Some(Mode::Review(player)) => draw_review(frame, area, app, player),
         Some(Mode::Live(recorder)) => draw_live(frame, area, app, recorder),
         None => {}
     }
@@ -78,7 +80,9 @@ fn draw_live(frame: &mut Frame, area: Rect, app: &App, recorder: &Recorder) {
 }
 
 /// The whole finished recording squeezed into the panel, start to end.
-fn draw_review(frame: &mut Frame, area: Rect, app: &App, peaks: &ReviewPeaks) {
+fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
+    let peaks = &player.peaks;
+    let playhead = player.playback().map(Playback::position);
     let Some(session) = app.session() else {
         return;
     };
@@ -88,7 +92,11 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, peaks: &ReviewPeaks) {
         .unwrap_or_else(|| peak_map.covered_samples())
         .max(1);
     let secs = session.timeline().secs_at(end_sample);
-    let block = panel_block(review_title(peaks.status(), secs, peak_map, end_sample));
+    let mut title = review_title(peaks.status(), secs, peak_map, end_sample);
+    if let Some(at) = playhead {
+        title = format!("{title}· ▶ {} ", hmmss(session.timeline().secs_at(at)));
+    }
+    let block = panel_block(title);
     let Some(rows) = PanelRows::new(frame, area, block) else {
         return;
     };
@@ -117,6 +125,23 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, peaks: &ReviewPeaks) {
         .collect();
     draw_amps(frame, rows.canvas, amps);
     draw_markers(frame, &rows, &markers);
+    if let Some(at) = playhead {
+        draw_playhead(frame, &rows, layout.column(at));
+    }
+}
+
+fn draw_playhead(frame: &mut Frame, rows: &PanelRows, col: usize) {
+    let inner = rows.inner;
+    let term_col = inner.x + (col / 2) as u16;
+    if term_col >= inner.right() {
+        return;
+    }
+    let glyph = if col.is_multiple_of(2) { "▌" } else { "▐" };
+    let style = Style::default().fg(Color::Rgb(160, 160, 160));
+    let buf = frame.buffer_mut();
+    for y in inner.top()..inner.bottom() {
+        buf.set_string(term_col, y, glyph, style);
+    }
 }
 
 fn review_title(status: ScanStatus, secs: u64, peak_map: &PeakMap, end_sample: u64) -> String {
