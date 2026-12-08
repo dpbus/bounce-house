@@ -8,13 +8,16 @@ use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Padding, Parag
 
 use crate::app::App;
 use crate::audio::DeviceInfo;
+use crate::channel::Channel;
 use crate::dispatch::{Action, dispatch};
 use crate::session;
 use crate::template::Template;
 use crate::ui::footer::quit_prompt;
 use crate::ui::input::Outcome;
-use crate::ui::modals::session_picker::{SessionEntry, entry_line, error_message};
-use crate::ui::widgets::{dim_status, key_hint, truncate_with_ellipsis};
+use crate::ui::modals::session_picker::{SessionEntry, TakeSummary, entry_line, error_message};
+use crate::ui::widgets::{
+    bounce_status_span, dim_status, key_hint, take_color, truncate_with_ellipsis,
+};
 
 const LABEL_WIDTH: usize = 12;
 const PANEL_GAP: u16 = 2;
@@ -281,6 +284,39 @@ impl Home {
         }
     }
 
+    /// What the chosen template arms on `device`, and a warning if it
+    /// was saved on a different interface.
+    fn template_details(&self, device: Option<&DeviceInfo>) -> Vec<(String, Color)> {
+        let Some(template) = self.selected_template() else {
+            return vec![(
+                "Nothing armed: arm channels after starting".into(),
+                Color::DarkGray,
+            )];
+        };
+        let inputs = device.map_or(u16::MAX, DeviceInfo::input_channel_count);
+        let (here, missing): (Vec<_>, Vec<_>) =
+            template.scene.armed().partition(|c| c.index < inputs);
+        let mut details = Vec::new();
+        if here.is_empty() {
+            details.push(("Arms nothing on this input".into(), Color::Yellow));
+        } else {
+            let names: Vec<String> = here.iter().map(|c| channel_name(c)).collect();
+            let count = match device {
+                Some(d) => format!(" ({} of {})", here.len(), d.input_channel_count()),
+                None => String::new(),
+            };
+            details.push((format!("Arms {}{count}", names.join(", ")), Color::Reset));
+        }
+        if device.is_some_and(|d| d.name() != template.device_name) {
+            details.push((format!("Saved on {}", template.device_name), Color::Yellow));
+        }
+        if !missing.is_empty() {
+            let names: Vec<String> = missing.iter().map(|c| channel_name(c)).collect();
+            details.push((format!("Won't record {}", names.join(", ")), Color::Yellow));
+        }
+        details
+    }
+
     /// Its name, and where it is if it's not in the templates folder.
     fn template_label(&self, template: &Template) -> String {
         match &template.file {
@@ -413,18 +449,31 @@ impl Home {
         }
         let inner = self.panel(frame, area, "New session", Side::New);
         let width = inner.width as usize;
-        let input = self
-            .devices
-            .get(self.device)
-            .map_or_else(|| "no input device found".to_string(), device_label);
+        let device = self.devices.get(self.device);
+        let input = device.map_or_else(
+            || "no input device found".to_string(),
+            |d| d.name().to_string(),
+        );
         let template = self
             .selected_template()
             .map_or_else(|| "none".to_string(), |t| self.template_label(t));
         let focused = |row| self.side == Side::New && self.row == row;
-        let mut lines = vec![
-            setting_line("Input", &input, focused(Row::Input), width),
-            setting_line("Template", &template, focused(Row::Template), width),
-        ];
+        let mut lines = vec![setting_line("Input", &input, focused(Row::Input), width)];
+        if let Some(device) = device {
+            lines.push(detail_line(&input_details(device), Color::DarkGray, width));
+        }
+        lines.push(Line::default());
+        lines.push(setting_line(
+            "Template",
+            &template,
+            focused(Row::Template),
+            width,
+        ));
+        lines.extend(
+            self.template_details(device)
+                .into_iter()
+                .map(|(text, color)| detail_line(&text, color, width)),
+        );
         if let Some(name) = &self.offer {
             lines.push(offer_line(name, focused(Row::UpdateTemplate), width));
         }
@@ -449,8 +498,19 @@ impl Home {
             })
             .collect();
         let total = items.len();
-        let offset = draw_list(frame, inner, items, self.cursor, &self.scroll_offset);
-        draw_more(frame, area, offset, inner.height as usize, total);
+        let takes = &self.sessions[self.cursor].take_summaries;
+        let preview_rows = (takes.len().max(1) as u16).min((inner.height / 2).saturating_sub(1));
+        let [list, divider, preview] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(1),
+            Constraint::Length(preview_rows),
+        ])
+        .areas(inner);
+        let offset = draw_list(frame, list, items, self.cursor, &self.scroll_offset);
+        let list_box = Rect::new(area.x, area.y, area.width, divider.y + 1 - area.y);
+        frame.render_widget(divider_line(takes.len(), divider.width as usize), divider);
+        draw_more(frame, list_box, offset, list.height as usize, total);
+        frame.render_widget(Paragraph::new(take_lines(takes, preview)), preview);
     }
 
     fn hints(&self) -> Line<'static> {
@@ -555,6 +615,86 @@ fn offer_line(name: &str, focused: bool, width: usize) -> Line<'static> {
         Span::styled(pointer, Style::default().fg(Color::Cyan)),
         Span::styled(format!("Update template \u{201c}{name}\u{201d}"), style),
     ])
+}
+
+fn input_details(device: &DeviceInfo) -> String {
+    let inputs = match device.input_channel_count() {
+        1 => "1 input".to_string(),
+        n => format!("{n} inputs"),
+    };
+    format!(
+        "{inputs} · {} kHz",
+        device.input_sample_rate().0 as f32 / 1000.0
+    )
+}
+
+fn channel_name(channel: &Channel) -> String {
+    channel
+        .label
+        .clone()
+        .unwrap_or_else(|| format!("Ch {}", channel.index + 1))
+}
+
+/// A line under a setting, lined up with its value.
+fn detail_line(text: &str, color: Color, width: usize) -> Line<'static> {
+    let indent = 2 + LABEL_WIDTH;
+    let text = truncate_with_ellipsis(text, width.saturating_sub(indent));
+    Line::from(vec![
+        Span::raw(" ".repeat(indent)),
+        Span::styled(text, Style::default().fg(color)),
+    ])
+}
+
+fn divider_line(takes: usize, width: usize) -> Line<'static> {
+    let label = match takes {
+        0 => " No takes ".to_string(),
+        1 => " 1 take ".to_string(),
+        n => format!(" {n} takes "),
+    };
+    let rule = "─".repeat(width.saturating_sub(label.chars().count() + 2));
+    Line::styled(
+        format!("──{label}{rule}"),
+        Style::default().fg(Color::DarkGray),
+    )
+}
+
+/// The highlighted session's takes, as many as fit in `area`.
+fn take_lines(takes: &[TakeSummary], area: Rect) -> Vec<Line<'static>> {
+    let rows = area.height as usize;
+    let shown = if takes.len() > rows {
+        rows.saturating_sub(1)
+    } else {
+        takes.len()
+    };
+    let length_width = 8;
+    let name_width = (area.width as usize).saturating_sub(2 + length_width + 2 + 1);
+    let mut lines: Vec<Line> = takes[..shown]
+        .iter()
+        .map(|take| {
+            Line::from(vec![
+                Span::styled(
+                    "● ",
+                    Style::default().fg(take_color(usize::from(take.color_index))),
+                ),
+                Span::raw(format!(
+                    "{:<name_width$}",
+                    truncate_with_ellipsis(&take.name, name_width)
+                )),
+                Span::styled(
+                    format!("{:>length_width$}  ", take.length),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                bounce_status_span(take.bounce_status, 0),
+            ])
+        })
+        .collect();
+    if shown < takes.len() {
+        lines.push(Line::styled(
+            format!("… {} more", takes.len() - shown),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
+    lines
 }
 
 fn device_label(device: &DeviceInfo) -> String {

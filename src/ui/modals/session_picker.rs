@@ -10,6 +10,7 @@ use crate::app::{App, AppError};
 use crate::availability::Unavailable;
 use crate::dispatch::{Action, dispatch};
 use crate::session::{self, Session};
+use crate::timeline::BounceStatus;
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
 use crate::ui::widgets::{
@@ -56,6 +57,15 @@ pub struct SessionEntry {
     length: String,
     takes: String,
     template: String,
+    pub take_summaries: Vec<TakeSummary>,
+}
+
+/// A take as the home screen previews it.
+pub struct TakeSummary {
+    pub name: String,
+    pub length: String,
+    pub color_index: u8,
+    pub bounce_status: BounceStatus,
 }
 
 impl SessionPickerModal {
@@ -168,6 +178,21 @@ impl From<&Session> for SessionEntry {
                 1 => "1 take".to_string(),
                 n => format!("{n} takes"),
             },
+            take_summaries: session
+                .timeline()
+                .takes()
+                .iter()
+                .map(|take| TakeSummary {
+                    name: take.name.clone(),
+                    length: hmmss(
+                        session
+                            .timeline()
+                            .duration_secs(take.start_sample, take.end_sample),
+                    ),
+                    color_index: take.color_index,
+                    bounce_status: take.bounce_status,
+                })
+                .collect(),
         }
     }
 }
