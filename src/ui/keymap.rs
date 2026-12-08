@@ -173,7 +173,6 @@ pub struct Binding {
 use TransportMode::{Idle, Paused, Playing, Recording};
 
 const ROLLING: &[TransportMode] = &[Recording, Paused];
-const NOT_PLAYING: &[TransportMode] = &[Idle, Recording, Paused];
 const NOT_ROLLING: &[TransportMode] = &[Idle, Playing];
 const ALWAYS: &[TransportMode] = &[Idle, Recording, Paused, Playing];
 
@@ -380,14 +379,14 @@ pub const BINDINGS: &[Binding] = &[
     },
     Binding {
         keys: &[key('[')],
-        modes: NOT_PLAYING,
+        modes: ALWAYS,
         action: KeyAction::ScrollStripsLeft,
         footer: None,
         help: None,
     },
     Binding {
         keys: &[key(']')],
-        modes: NOT_PLAYING,
+        modes: ALWAYS,
         action: KeyAction::ScrollStripsRight,
         footer: None,
         help: None,
