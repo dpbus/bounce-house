@@ -841,7 +841,7 @@ impl DateGroup {
         match self {
             DateGroup::Today => "Today",
             DateGroup::Yesterday => "Yesterday",
-            DateGroup::ThisWeek => "Past week",
+            DateGroup::ThisWeek => "This week",
             DateGroup::Earlier => "Earlier",
         }
     }

@@ -319,8 +319,11 @@ pub fn list(settings: &Settings) -> io::Result<Vec<Session>> {
         .flatten()
         .filter_map(|entry| Session::load(&entry.path(), settings).ok())
         .collect();
-    // Names are timestamps, so reverse name order is newest first.
-    sessions.sort_by(|a, b| b.name.cmp(&a.name));
+    sessions.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| b.name.cmp(&a.name))
+    });
     Ok(sessions)
 }
 
@@ -913,6 +916,36 @@ mod tests {
                 "2026-11-19-195800"
             ]
         );
+    }
+
+    #[test]
+    fn list_orders_by_when_sessions_started_not_their_names() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = saved_session_in(dir.path());
+        let original_dir = session.dir().to_path_buf();
+        for (name, started) in [
+            ("b-later-name", "2026-11-01"),
+            ("a-earlier-name", "2026-12-01"),
+        ] {
+            session.name = name.into();
+            session.created_at = chrono::NaiveDate::parse_from_str(started, "%Y-%m-%d")
+                .unwrap()
+                .and_hms_opt(20, 0, 0)
+                .unwrap()
+                .and_local_timezone(Local)
+                .earliest();
+            session.files = SessionFiles::new(settings.sessions_dir.join(name), name, &settings);
+            session.persist();
+        }
+        std::fs::remove_dir_all(original_dir).unwrap();
+
+        let names: Vec<_> = list(&settings)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names, ["a-earlier-name", "b-later-name"]);
     }
 
     #[test]
