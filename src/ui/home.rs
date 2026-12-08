@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
-use chrono::Datelike;
+use chrono::{Datelike, Local, NaiveDate};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Padding, Paragraph};
@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Padding, Parag
 use crate::app::App;
 use crate::audio::DeviceInfo;
 use crate::channel::Channel;
+use crate::disk_space;
 use crate::dispatch::{Action, dispatch};
 use crate::session;
 use crate::template::Template;
@@ -77,6 +78,9 @@ pub struct Home {
     templates: Vec<Template>,
     template: Option<usize>,
     templates_dir: PathBuf,
+    sessions_dir: PathBuf,
+    /// On the disk sessions record to.
+    free_bytes: Option<u64>,
     /// Newest first.
     sessions: Vec<SessionEntry>,
     side: Side,
@@ -120,6 +124,8 @@ impl Home {
             templates,
             template,
             templates_dir: app.settings.templates_dir.clone(),
+            sessions_dir: app.settings.sessions_dir.clone(),
+            free_bytes: disk_space::free_bytes(&app.settings.sessions_dir),
             sessions,
             side: Side::New,
             row: Row::Start,
@@ -152,6 +158,7 @@ impl Home {
             }
             KeyCode::Up | KeyCode::Char('k') => self.move_by(-1),
             KeyCode::Down | KeyCode::Char('j') => self.move_by(1),
+            KeyCode::Char('b' | 'B') if self.side == Side::Open => self.reveal_bounces(),
             KeyCode::Enter => match self.side {
                 Side::New => self.activate(app),
                 Side::Open => self.open(app),
@@ -286,35 +293,141 @@ impl Home {
 
     /// What the chosen template arms on `device`, and a warning if it
     /// was saved on a different interface.
-    fn template_details(&self, device: Option<&DeviceInfo>) -> Vec<(String, Color)> {
-        let Some(template) = self.selected_template() else {
-            return vec![(
-                "Nothing armed: arm channels after starting".into(),
-                Color::DarkGray,
-            )];
+    /// Warnings when the chosen template was saved on another
+    /// interface, and arms inputs this one doesn't have.
+    fn template_notes(&self, device: Option<&DeviceInfo>) -> Vec<String> {
+        let (Some(template), Some(device)) = (self.selected_template(), device) else {
+            return Vec::new();
         };
+        let mut notes = Vec::new();
+        if device.name() != template.device_name {
+            notes.push(format!("Saved on {}", template.device_name));
+        }
+        let missing = template
+            .scene
+            .armed()
+            .filter(|c| c.index >= device.input_channel_count())
+            .count();
+        match missing {
+            0 => {}
+            1 => notes.push("1 armed channel won't record here".into()),
+            n => notes.push(format!("{n} armed channels won't record here")),
+        }
+        notes
+    }
+
+    /// The template's armed channels, one a row, with those the input
+    /// doesn't have dimmed. As many as fit in `rows`.
+    fn armed_lines(
+        &self,
+        device: Option<&DeviceInfo>,
+        rows: usize,
+        width: usize,
+    ) -> Vec<Line<'static>> {
+        let label = |first: bool| {
+            let text = if first { "Armed" } else { "" };
+            Span::styled(
+                format!("  {text:<LABEL_WIDTH$}"),
+                Style::default().fg(Color::DarkGray),
+            )
+        };
+        let armed: Vec<&Channel> = self
+            .selected_template()
+            .map(|t| t.scene.armed().collect())
+            .unwrap_or_default();
+        if armed.is_empty() {
+            return vec![Line::from(vec![
+                label(true),
+                Span::styled(
+                    "nothing: arm channels after starting",
+                    Style::default().fg(Color::DarkGray),
+                ),
+            ])];
+        }
         let inputs = device.map_or(u16::MAX, DeviceInfo::input_channel_count);
-        let (here, missing): (Vec<_>, Vec<_>) =
-            template.scene.armed().partition(|c| c.index < inputs);
-        let mut details = Vec::new();
-        if here.is_empty() {
-            details.push(("Arms nothing on this input".into(), Color::Yellow));
+        let rows = rows.max(1);
+        let columns = if armed.len() > rows { 2 } else { 1 };
+        let capacity = rows * columns;
+        let shown = if armed.len() > capacity {
+            capacity - 1
         } else {
-            let names: Vec<String> = here.iter().map(|c| channel_name(c)).collect();
-            let count = match device {
-                Some(d) => format!(" ({} of {})", here.len(), d.input_channel_count()),
-                None => String::new(),
-            };
-            details.push((format!("Arms {}{count}", names.join(", ")), Color::Reset));
+            armed.len()
+        };
+        let column_width = width.saturating_sub(2 + LABEL_WIDTH) / columns;
+        let name_width = column_width.saturating_sub(4 + 1);
+        let mut cells: Vec<Vec<Span>> = armed[..shown]
+            .iter()
+            .map(|channel| {
+                let here = channel.index < inputs;
+                let name = channel_name(channel);
+                let style = if here {
+                    Style::default()
+                } else {
+                    Style::default().fg(Color::Yellow)
+                };
+                vec![
+                    Span::styled(
+                        format!("{:>2}  ", channel.index + 1),
+                        Style::default().fg(Color::DarkGray),
+                    ),
+                    Span::styled(
+                        format!(
+                            "{:<name_width$} ",
+                            truncate_with_ellipsis(&name, name_width)
+                        ),
+                        style,
+                    ),
+                ]
+            })
+            .collect();
+        if shown < armed.len() {
+            cells.push(vec![Span::styled(
+                format!("    … {} more", armed.len() - shown),
+                Style::default().fg(Color::DarkGray),
+            )]);
         }
-        if device.is_some_and(|d| d.name() != template.device_name) {
-            details.push((format!("Saved on {}", template.device_name), Color::Yellow));
+        let per_column = cells.len().div_ceil(columns);
+        (0..per_column)
+            .map(|row| {
+                let mut spans = vec![label(row == 0)];
+                for column in 0..columns {
+                    if let Some(cell) = cells.get(column * per_column + row) {
+                        spans.extend(cell.iter().cloned());
+                    }
+                }
+                Line::from(spans)
+            })
+            .collect()
+    }
+
+    /// How long the disk lasts with what the template arms, in yellow
+    /// when it's under an hour.
+    fn room(&self, device: Option<&DeviceInfo>) -> Option<(String, Color)> {
+        let device = device?;
+        let free = self.free_bytes?;
+        let tracks = self.selected_template().map_or(0, |t| {
+            t.scene
+                .armed()
+                .filter(|c| c.index < device.input_channel_count())
+                .count()
+        });
+        if tracks == 0 {
+            let gb = free as f64 / 1e9;
+            return Some((format!("{gb:.0} GB free"), Color::DarkGray));
         }
-        if !missing.is_empty() {
-            let names: Vec<String> = missing.iter().map(|c| channel_name(c)).collect();
-            details.push((format!("Won't record {}", names.join(", ")), Color::Yellow));
-        }
-        details
+        let rate = device.input_sample_rate();
+        let secs = disk_space::recordable_secs(free, rate, tracks);
+        let tracks = match tracks {
+            1 => "1 track".to_string(),
+            n => format!("{n} tracks"),
+        };
+        let text = format!("{} of space at {tracks}", hours_minutes(secs));
+        let color = if secs < 3600 {
+            Color::Yellow
+        } else {
+            Color::DarkGray
+        };
+        Some((text, color))
     }
 
     /// Its name, and where it is if it's not in the templates folder.
@@ -329,6 +442,30 @@ impl Home {
 
     fn selected_template(&self) -> Option<&Template> {
         self.template.and_then(|i| self.templates.get(i))
+    }
+
+    /// Shows the highlighted session's MP3s in Finder.
+    fn reveal_bounces(&mut self) {
+        let Some(entry) = self.sessions.get(self.cursor) else {
+            return;
+        };
+        if !entry.bounces.exists() {
+            self.message = Some("No bounces yet for that session".to_string());
+            return;
+        }
+        let opener = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        let opened = std::process::Command::new(opener)
+            .arg(&entry.bounces)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        if opened.is_err() {
+            self.message = Some(format!("Bounces are in {}", tilde(&entry.bounces)));
+        }
     }
 
     fn open(&mut self, app: &mut App) {
@@ -458,28 +595,55 @@ impl Home {
             .selected_template()
             .map_or_else(|| "none".to_string(), |t| self.template_label(t));
         let focused = |row| self.side == Side::New && self.row == row;
-        let mut lines = vec![setting_line("Input", &input, focused(Row::Input), width)];
+
+        let mut top = vec![setting_line("Input", &input, focused(Row::Input), width)];
         if let Some(device) = device {
-            lines.push(detail_line(&input_details(device), Color::DarkGray, width));
+            top.push(detail_line(&input_details(device), Color::DarkGray, width));
         }
-        lines.push(Line::default());
-        lines.push(setting_line(
+        top.push(Line::default());
+        top.push(setting_line(
             "Template",
             &template,
             focused(Row::Template),
             width,
         ));
-        lines.extend(
-            self.template_details(device)
-                .into_iter()
-                .map(|(text, color)| detail_line(&text, color, width)),
-        );
-        if let Some(name) = &self.offer {
-            lines.push(offer_line(name, focused(Row::UpdateTemplate), width));
+        for note in self.template_notes(device) {
+            top.push(detail_line(&note, Color::Yellow, width));
         }
-        lines.push(Line::default());
-        lines.push(pointer_line("Start session", focused(Row::Start)));
-        frame.render_widget(Paragraph::new(lines), inner);
+        if let Some(name) = &self.offer {
+            top.push(offer_line(name, focused(Row::UpdateTemplate), width));
+        }
+        top.push(Line::default());
+
+        let mut records = vec![
+            Line::default(),
+            Line::from(vec![
+                Span::styled(
+                    format!("  {:<LABEL_WIDTH$}", "Records to"),
+                    Style::default().fg(Color::DarkGray),
+                ),
+                Span::raw(truncate_with_ellipsis(
+                    &tilde(&self.sessions_dir),
+                    width.saturating_sub(2 + LABEL_WIDTH),
+                )),
+            ]),
+        ];
+        if let Some((text, color)) = self.room(device) {
+            records.push(detail_line(&text, color, width));
+        }
+
+        let [top_area, armed_area, records_area, start_area] = Layout::vertical([
+            Constraint::Length(top.len() as u16),
+            Constraint::Fill(1),
+            Constraint::Length(records.len() as u16),
+            Constraint::Length(3),
+        ])
+        .areas(inner);
+        frame.render_widget(Paragraph::new(top), top_area);
+        let armed = self.armed_lines(device, armed_area.height as usize, width);
+        frame.render_widget(Paragraph::new(armed), armed_area);
+        frame.render_widget(Paragraph::new(records), records_area);
+        draw_start_button(frame, start_area, focused(Row::Start));
     }
 
     fn draw_sessions(&self, frame: &mut Frame, area: Rect) {
@@ -488,15 +652,30 @@ impl Home {
             frame.render_widget(Paragraph::new(dim_status("No saved sessions yet.")), inner);
             return;
         }
-        let items: Vec<ListItem> = self
-            .sessions
-            .iter()
-            .enumerate()
-            .map(|(i, entry)| {
-                let focused = self.side == Side::Open && self.cursor == i;
-                ListItem::new(entry_line(entry, focused, false))
-            })
-            .collect();
+        let today = Local::now().date_naive();
+        let mut items: Vec<ListItem> = Vec::new();
+        let mut group = None;
+        let (mut selected, mut selected_header) = (0, 0);
+        for (i, entry) in self.sessions.iter().enumerate() {
+            let this = date_group(entry.created.map(|c| c.date_naive()), today);
+            if group != Some(this) {
+                group = Some(this);
+                if i <= self.cursor {
+                    selected_header = items.len();
+                }
+                items.push(ListItem::new(Line::styled(
+                    this.label(),
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::BOLD),
+                )));
+            }
+            if i == self.cursor {
+                selected = items.len();
+            }
+            let focused = self.side == Side::Open && self.cursor == i;
+            items.push(ListItem::new(entry_line(entry, focused, false)));
+        }
         let total = items.len();
         let takes = &self.sessions[self.cursor].take_summaries;
         let preview_rows = (takes.len().max(1) as u16).min((inner.height / 2).saturating_sub(1));
@@ -506,7 +685,13 @@ impl Home {
             Constraint::Length(preview_rows),
         ])
         .areas(inner);
-        let offset = draw_list(frame, list, items, self.cursor, &self.scroll_offset);
+        // Keep the selected session's heading in view when both fit.
+        if self.scroll_offset.get() > selected_header
+            && selected - selected_header < list.height as usize
+        {
+            self.scroll_offset.set(selected_header);
+        }
+        let offset = draw_list(frame, list, items, selected, &self.scroll_offset);
         let list_box = Rect::new(area.x, area.y, area.width, divider.y + 1 - area.y);
         frame.render_widget(divider_line(takes.len(), divider.width as usize), divider);
         draw_more(frame, list_box, offset, list.height as usize, total);
@@ -523,6 +708,9 @@ impl Home {
         }
         spans.extend(key_hint("←→", "side  ", Color::Cyan));
         spans.extend(key_hint("↑↓", "move  ", Color::Cyan));
+        if self.side == Side::Open {
+            spans.extend(key_hint("B", "bounces  ", Color::Cyan));
+        }
         let enter = match (self.side, self.row) {
             (Side::Open, _) => "open  ",
             (Side::New, Row::Start) => "start  ",
@@ -615,6 +803,70 @@ fn offer_line(name: &str, focused: bool, width: usize) -> Line<'static> {
         Span::styled(pointer, Style::default().fg(Color::Cyan)),
         Span::styled(format!("Update template \u{201c}{name}\u{201d}"), style),
     ])
+}
+
+/// Start session as a button pinned to the panel's foot.
+fn draw_start_button(frame: &mut Frame, area: Rect, focused: bool) {
+    let (border, text) = if focused {
+        let cyan = Style::default().fg(Color::Cyan);
+        (cyan, cyan.add_modifier(Modifier::BOLD))
+    } else {
+        (Style::default().fg(Color::DarkGray), Style::default())
+    };
+    let block = Block::default().borders(Borders::ALL).border_style(border);
+    let label = if focused {
+        "▸ Start session"
+    } else {
+        "Start session"
+    };
+    frame.render_widget(
+        Paragraph::new(Line::styled(label, text))
+            .centered()
+            .block(block),
+        area,
+    );
+}
+
+/// A heading the session list groups sessions under.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DateGroup {
+    Today,
+    Yesterday,
+    ThisWeek,
+    Earlier,
+}
+
+impl DateGroup {
+    fn label(self) -> &'static str {
+        match self {
+            DateGroup::Today => "Today",
+            DateGroup::Yesterday => "Yesterday",
+            DateGroup::ThisWeek => "Past week",
+            DateGroup::Earlier => "Earlier",
+        }
+    }
+}
+
+fn date_group(day: Option<NaiveDate>, today: NaiveDate) -> DateGroup {
+    let Some(day) = day else {
+        return DateGroup::Earlier;
+    };
+    match (today - day).num_days() {
+        ..=0 => DateGroup::Today,
+        1 => DateGroup::Yesterday,
+        2..=6 => DateGroup::ThisWeek,
+        _ => DateGroup::Earlier,
+    }
+}
+
+/// "274 h", "9 h 20 m", or "45 m" under an hour.
+fn hours_minutes(secs: u64) -> String {
+    let (h, m) = (secs / 3600, secs / 60 % 60);
+    match h {
+        0 => format!("{m} m"),
+        1..10 => format!("{h} h {m} m"),
+        _ => format!("{h} h"),
+    }
 }
 
 fn input_details(device: &DeviceInfo) -> String {
@@ -791,6 +1043,24 @@ fn draw_logo(frame: &mut Frame, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_group_by_how_long_ago() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let ago = |days| Some(today - chrono::Days::new(days));
+        assert_eq!(date_group(ago(0), today), DateGroup::Today);
+        assert_eq!(date_group(ago(1), today), DateGroup::Yesterday);
+        assert_eq!(date_group(ago(6), today), DateGroup::ThisWeek);
+        assert_eq!(date_group(ago(7), today), DateGroup::Earlier);
+        assert_eq!(date_group(None, today), DateGroup::Earlier);
+    }
+
+    #[test]
+    fn room_reads_in_hours_and_minutes() {
+        assert_eq!(hours_minutes(45 * 60 + 30), "45 m");
+        assert_eq!(hours_minutes(9 * 3600 + 20 * 60), "9 h 20 m");
+        assert_eq!(hours_minutes(274 * 3600 + 58 * 60), "274 h");
+    }
 
     #[test]
     fn the_remembered_item_is_found_by_name() {

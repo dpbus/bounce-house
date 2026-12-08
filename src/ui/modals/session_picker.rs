@@ -2,6 +2,8 @@ use std::cell::Cell;
 use std::io;
 use std::path::PathBuf;
 
+use chrono::{DateTime, Local};
+
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
@@ -53,6 +55,8 @@ pub struct SessionPickerModal {
 
 pub struct SessionEntry {
     pub dir: PathBuf,
+    pub bounces: PathBuf,
+    pub created: Option<DateTime<Local>>,
     when: String,
     length: String,
     takes: String,
@@ -168,6 +172,8 @@ impl From<&Session> for SessionEntry {
         let takes = session.timeline().takes().len();
         Self {
             dir: session.dir().to_path_buf(),
+            bounces: session.files().bounces().to_path_buf(),
+            created: session.created_at(),
             when: truncate_with_ellipsis(&session_label(session), WHEN_WIDTH),
             template: truncate_with_ellipsis(session.template().unwrap_or(""), TEMPLATE_WIDTH),
             length: session.end_sample().map_or_else(

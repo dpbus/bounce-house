@@ -151,6 +151,7 @@ dependencies = [
  "crossterm 0.29.0",
  "ebur128",
  "hound",
+ "libc",
  "mp3lame-encoder",
  "palette",
  "rand",

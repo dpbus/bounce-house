@@ -9,6 +9,7 @@ chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 cpal = { version = "0.17.3", features = ["custom"] }
 hound = "3.5"
+libc = "0.2"
 mp3lame-encoder = "0.2"
 rtrb = "0.3"
 serde = { version = "1", features = ["derive"] }

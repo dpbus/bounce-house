@@ -5,6 +5,7 @@ mod bounce;
 mod bouncer;
 mod capture;
 mod channel;
+mod disk_space;
 mod dispatch;
 mod last_used;
 mod level_history;
