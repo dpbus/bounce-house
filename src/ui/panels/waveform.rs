@@ -10,12 +10,11 @@ use crate::app::App;
 use crate::level_history::LevelSample;
 use crate::mode::Mode;
 use crate::peak_map::{PeakMap, ScanStatus};
-use crate::playback::Playback;
 use crate::player::Player;
 use crate::recorder::Recorder;
 use crate::ui::widgets::{
     BAND_GREEN, BAND_GREEN_DIM, BAND_RED, BAND_RED_DIM, BAND_YELLOW, BAND_YELLOW_DIM,
-    band_thresholds, dim_status, hmmss, linear_to_db_fraction, take_color,
+    band_thresholds, dim_status, hmmss, key_hint, linear_to_db_fraction, take_color,
 };
 
 /// One canvas column's loudness, and whether it was recorded audio.
@@ -82,7 +81,9 @@ fn draw_live(frame: &mut Frame, area: Rect, app: &App, recorder: &Recorder) {
 /// The whole finished recording squeezed into the panel, start to end.
 fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
     let peaks = &player.peaks;
-    let playhead = player.playback().map(Playback::position);
+    let playing = player.is_playing();
+    // At rest at the start there's nothing to show.
+    let playhead = Some(player.playhead()).filter(|&at| playing || at > 0);
     let Some(session) = app.session() else {
         return;
     };
@@ -94,9 +95,16 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
     let secs = session.timeline().secs_at(end_sample);
     let mut title = review_title(peaks.status(), secs, peak_map, end_sample);
     if let Some(at) = playhead {
-        title = format!("{title}· ▶ {} ", hmmss(session.timeline().secs_at(at)));
+        let glyph = if playing { "▶" } else { "⏸" };
+        title = format!(
+            "{title}· {glyph} {} ",
+            hmmss(session.timeline().secs_at(at))
+        );
     }
-    let block = panel_block(title);
+    let mut hint = Vec::new();
+    hint.extend(key_hint("←→", "seek  ", Color::Cyan));
+    hint.extend(key_hint("↑↓", "marker ", Color::Cyan));
+    let block = panel_block(title).title(Line::from(hint).right_aligned());
     let Some(rows) = PanelRows::new(frame, area, block) else {
         return;
     };
@@ -126,18 +134,20 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
     draw_amps(frame, rows.canvas, amps);
     draw_markers(frame, &rows, &markers);
     if let Some(at) = playhead {
-        draw_playhead(frame, &rows, layout.column(at));
+        draw_playhead(frame, &rows, layout.column(at), playing);
     }
 }
 
-fn draw_playhead(frame: &mut Frame, rows: &PanelRows, col: usize) {
+/// Brighter while playing; dimmer where play will resume.
+fn draw_playhead(frame: &mut Frame, rows: &PanelRows, col: usize, playing: bool) {
     let inner = rows.inner;
     let term_col = inner.x + (col / 2) as u16;
     if term_col >= inner.right() {
         return;
     }
     let glyph = if col.is_multiple_of(2) { "▌" } else { "▐" };
-    let style = Style::default().fg(Color::Rgb(160, 160, 160));
+    let shade = if playing { 160 } else { 100 };
+    let style = Style::default().fg(Color::Rgb(shade, shade, shade));
     let buf = frame.buffer_mut();
     for y in inner.top()..inner.bottom() {
         buf.set_string(term_col, y, glyph, style);

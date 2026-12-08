@@ -17,6 +17,7 @@ pub enum Kind {
     NameTake,
     Takes,
     Play,
+    Seek,
     NewSession,
     OpenSession,
     EditScene,
@@ -129,6 +130,8 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::NameTake | Kind::Takes if !facts.segments => Some(NoSegments),
         Kind::Play if rolling => Some(NotWhileRecording),
         Kind::Play if !facts.recorded => Some(NothingRecorded),
+        Kind::Seek if rolling => Some(NotWhileRecording),
+        Kind::Seek if !facts.recorded => Some(NothingRecorded),
         Kind::NewSession | Kind::OpenSession if rolling => Some(NotWhileRecording),
         Kind::EditScene if rolling => Some(NotWhileRecording),
         Kind::EditScene if facts.recorded => Some(AlreadyRecorded),
@@ -269,6 +272,19 @@ mod tests {
                 Err(Unavailable::NotWhileRecording)
             );
         }
+    }
+
+    #[test]
+    fn seeking_is_for_a_finished_recording() {
+        assert_eq!(check(Kind::Seek, reviewing()), Ok(()));
+        assert_eq!(
+            check(Kind::Seek, ready_to_record()),
+            Err(Unavailable::NothingRecorded)
+        );
+        assert_eq!(
+            check(Kind::Seek, recording()),
+            Err(Unavailable::NotWhileRecording)
+        );
     }
 
     #[test]

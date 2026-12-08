@@ -84,6 +84,7 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::OpenHelp => {
             view.open_modal(ActiveModal::Help(HelpModal::new()));
         }
+        KeyAction::Seek(seek) => send(Action::Seek(seek), app, view),
         KeyAction::ScrollStripsLeft => view.channel_strips.scroll_left(1),
         KeyAction::ScrollStripsRight => view
             .channel_strips
@@ -289,7 +290,7 @@ mod tests {
 
     #[test]
     fn idle_unmapped_keys_yield_none() {
-        for code in [KeyCode::Char('x'), KeyCode::Tab, KeyCode::F(1), KeyCode::Up] {
+        for code in [KeyCode::Char('x'), KeyCode::Tab, KeyCode::F(1)] {
             assert_eq!(
                 action_for(TransportMode::Idle, key(code)),
                 KeyAction::None,

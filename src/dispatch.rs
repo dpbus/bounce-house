@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use crate::app::{App, AppError};
+use crate::player::Seek;
 use crate::template::Template;
 use crate::timeline::{MergeDirection, SegmentId};
 
@@ -16,6 +17,7 @@ pub enum Action {
         segment: SegmentId,
     },
     StopPlayback,
+    Seek(Seek),
     OpenSession(PathBuf),
     GoHome,
     DropMarker,
@@ -48,6 +50,7 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         Action::TogglePlayback => app.toggle_playback()?,
         Action::PlaySegment { segment } => app.play_segment(segment)?,
         Action::StopPlayback => app.stop_playback(),
+        Action::Seek(seek) => app.seek(seek)?,
         Action::OpenSession(dir) => app.open_session(&dir)?,
         Action::GoHome => app.go_home()?,
         Action::DropMarker => app.drop_marker(),

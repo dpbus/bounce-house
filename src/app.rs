@@ -13,7 +13,7 @@ use crate::channel::Channel;
 use crate::last_used::LastUsed;
 use crate::mode::{Mode, TransportMode};
 use crate::peak_map::ReviewPeaks;
-use crate::player::Player;
+use crate::player::{Player, Seek};
 use crate::recorder::Recorder;
 use crate::scene::Scene;
 use crate::session::Session;
@@ -180,14 +180,44 @@ impl App {
         self.play(start..end)
     }
 
-    /// Stops playback, or plays the whole recording.
+    /// Pauses, or plays on from the playhead.
     pub fn toggle_playback(&mut self) -> Result<(), AppError> {
         if self.transport() == TransportMode::Playing {
             self.stop_playback();
             return Ok(());
         }
-        let session = self.session().ok_or(Unavailable::NoSession)?;
-        self.play(0..session.end_sample().unwrap_or(u64::MAX))
+        self.check(Kind::Play)?;
+        let deck = deck_mut(&mut self.stage)?;
+        let player = deck.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
+        player.resume(&deck.session)?;
+        Ok(())
+    }
+
+    /// Moves the playhead, playing on from there if it was playing.
+    pub fn seek(&mut self, seek: Seek) -> Result<(), AppError> {
+        self.check(Kind::Seek)?;
+        let deck = deck_mut(&mut self.stage)?;
+        let player = deck.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
+        let timeline = deck.session.timeline();
+        let at = player.playhead();
+        let rate = i64::from(timeline.sample_rate().0);
+        // Back while playing skips a marker just passed, so repeated
+        // presses keep going back instead of landing on the same one.
+        let grace = if player.is_playing() {
+            rate as u64 / 2
+        } else {
+            0
+        };
+        let markers = timeline.markers().iter().map(|m| m.sample);
+        let to = match seek {
+            Seek::By(secs) => at.saturating_add_signed(secs * rate),
+            Seek::Start => 0,
+            Seek::End => player.length(),
+            Seek::PreviousMarker => markers.filter(|&m| m + grace < at).max().unwrap_or(0),
+            Seek::NextMarker => markers.filter(|&m| m > at).min().unwrap_or(player.length()),
+        };
+        player.seek(&deck.session, to)?;
+        Ok(())
     }
 
     pub fn stop_playback(&mut self) {
@@ -343,7 +373,7 @@ impl App {
             Some(peak_map) => {
                 // Unsaved just means the next open scans the tracks.
                 let _ = peak_map.save(&session.peak_map_path());
-                Player::new(ReviewPeaks::Saved(peak_map), false)
+                Player::new(ReviewPeaks::Saved(peak_map), false, recorded.end_sample)
             }
             None => Player::open(session, false),
         };

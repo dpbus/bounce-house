@@ -2,6 +2,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::availability::Kind;
 use crate::mode::TransportMode;
+use crate::player::Seek;
 
 /// What a key asks for. The key handler carries it out once
 /// `App::check` allows its `Kind`.
@@ -29,6 +30,7 @@ pub enum KeyAction {
     OpenHelp,
     ScrollStripsLeft,
     ScrollStripsRight,
+    Seek(Seek),
 }
 
 impl KeyAction {
@@ -50,6 +52,7 @@ impl KeyAction {
             KeyAction::OpenChannelPicker | KeyAction::OpenLoadTemplate => Kind::EditScene,
             KeyAction::OpenSaveTemplate => Kind::SaveTemplate,
             KeyAction::OpenSettings => Kind::Settings,
+            KeyAction::Seek(_) => Kind::Seek,
             KeyAction::None
             | KeyAction::OpenConfirmQuit
             | KeyAction::CycleWaveformWindow
@@ -60,17 +63,20 @@ impl KeyAction {
     }
 }
 
-/// One key, with or without Ctrl. Letters match either case.
+/// One key, with or without Ctrl, or Shift for keys that aren't
+/// letters. Letters match either case.
 #[derive(Clone, Copy, Debug)]
 pub struct Chord {
     code: KeyCode,
     ctrl: bool,
+    shift: bool,
 }
 
 const fn key(c: char) -> Chord {
     Chord {
         code: KeyCode::Char(c),
         ctrl: false,
+        shift: false,
     }
 }
 
@@ -78,11 +84,24 @@ const fn ctrl(c: char) -> Chord {
     Chord {
         code: KeyCode::Char(c),
         ctrl: true,
+        shift: false,
     }
 }
 
 const fn special(code: KeyCode) -> Chord {
-    Chord { code, ctrl: false }
+    Chord {
+        code,
+        ctrl: false,
+        shift: false,
+    }
+}
+
+const fn shift(code: KeyCode) -> Chord {
+    Chord {
+        code,
+        ctrl: false,
+        shift: true,
+    }
 }
 
 const SPACE: Chord = key(' ');
@@ -92,10 +111,11 @@ const BACKSPACE: Chord = special(KeyCode::Backspace);
 impl Chord {
     fn matches(&self, event: KeyEvent) -> bool {
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = event.modifiers.contains(KeyModifiers::SHIFT);
         ctrl == self.ctrl
             && match (self.code, event.code) {
                 (KeyCode::Char(a), KeyCode::Char(b)) => a.eq_ignore_ascii_case(&b),
-                (a, b) => a == b,
+                (a, b) => a == b && shift == self.shift,
             }
     }
 
@@ -106,9 +126,19 @@ impl Chord {
             KeyCode::Char(c) => c.to_ascii_uppercase().to_string(),
             KeyCode::Esc => "Esc".to_string(),
             KeyCode::Backspace => "Backspace".to_string(),
+            KeyCode::Left => "←".to_string(),
+            KeyCode::Right => "→".to_string(),
+            KeyCode::Up => "↑".to_string(),
+            KeyCode::Down => "↓".to_string(),
             other => format!("{other:?}"),
         };
-        if self.ctrl { format!("^{name}") } else { name }
+        if self.ctrl {
+            format!("^{name}")
+        } else if self.shift {
+            format!("⇧{name}")
+        } else {
+            name
+        }
     }
 }
 
@@ -182,14 +212,70 @@ pub const BINDINGS: &[Binding] = &[
         modes: &[Idle],
         action: KeyAction::TogglePlayback,
         footer: Some("play"),
-        help: Some((Group::Playback, "play / stop")),
+        help: Some((Group::Playback, "play / pause")),
     },
     Binding {
         keys: &[SPACE, ESC],
         modes: &[Playing],
         action: KeyAction::TogglePlayback,
-        footer: Some("stop"),
+        footer: Some("pause"),
         help: None,
+    },
+    Binding {
+        keys: &[special(KeyCode::Left)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::By(-5)),
+        footer: None,
+        help: Some((Group::Playback, "back 5 s")),
+    },
+    Binding {
+        keys: &[special(KeyCode::Right)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::By(5)),
+        footer: None,
+        help: Some((Group::Playback, "forward 5 s")),
+    },
+    Binding {
+        keys: &[shift(KeyCode::Left)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::By(-30)),
+        footer: None,
+        help: Some((Group::Playback, "back 30 s")),
+    },
+    Binding {
+        keys: &[shift(KeyCode::Right)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::By(30)),
+        footer: None,
+        help: Some((Group::Playback, "forward 30 s")),
+    },
+    Binding {
+        keys: &[special(KeyCode::Up)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::PreviousMarker),
+        footer: None,
+        help: Some((Group::Playback, "previous marker")),
+    },
+    Binding {
+        keys: &[special(KeyCode::Down)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::NextMarker),
+        footer: None,
+        help: Some((Group::Playback, "next marker")),
+    },
+    Binding {
+        keys: &[special(KeyCode::Home)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::Start),
+        footer: None,
+        help: Some((Group::Playback, "to the start")),
+    },
+    Binding {
+        keys: &[special(KeyCode::End)],
+        modes: NOT_ROLLING,
+        action: KeyAction::Seek(Seek::End),
+        footer: None,
+        help: Some((Group::Playback, "to the end")),
     },
     Binding {
         keys: &[BACKSPACE],
@@ -334,7 +420,7 @@ mod tests {
                     for ka in a.keys {
                         for kb in b.keys {
                             assert!(
-                                !(ka.code == kb.code && ka.ctrl == kb.ctrl),
+                                !(ka.code == kb.code && ka.ctrl == kb.ctrl && ka.shift == kb.shift),
                                 "{} bound twice in {mode:?}",
                                 ka.label()
                             );
