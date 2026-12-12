@@ -1,0 +1,115 @@
+import AVFoundation
+import Observation
+
+/// The app's handle on the engine. Changes go through here, and
+/// `snapshot` is what views observe. Meters change every frame, so the
+/// one view that draws them reads `engine.meters()` itself instead.
+@MainActor
+@Observable
+final class EngineModel {
+    private(set) var engine: AppEngine?
+    private(set) var startupError: String?
+    private(set) var inputs: [Input] = []
+    private(set) var snapshot: Snapshot?
+    var selectedInput: String?
+    var message: String?
+    var confirmingStop = false
+
+    /// Held while recording so App Nap and idle sleep leave it alone.
+    private var activity: NSObjectProtocol?
+
+    init() {
+        do {
+            engine = try AppEngine()
+            refreshInputs()
+            Task { await keepRefreshing() }
+        } catch {
+            startupError = describe(error)
+        }
+    }
+
+    /// Picks up what the engine changed on its own: the clock, bounces
+    /// finishing, a device going away.
+    private func keepRefreshing() async {
+        while !Task.isCancelled {
+            refresh()
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func refresh() {
+        guard let fresh = engine?.snapshot(), fresh != snapshot else { return }
+        snapshot = fresh
+    }
+
+    func refreshInputs() {
+        inputs = engine?.inputs() ?? []
+        if !inputs.contains(where: { $0.name == selectedInput }) {
+            let last = engine?.lastInput()
+            selectedInput = inputs.first { $0.name == last }?.name ?? inputs.first?.name
+        }
+    }
+
+    func startSession() async {
+        guard let engine, let input = selectedInput else { return }
+        if needsMicrophone(input), await !AVCaptureDevice.requestAccess(for: .audio) {
+            message = "Bounce House can't hear your inputs without microphone access. Turn it on in System Settings › Privacy & Security › Microphone."
+            return
+        }
+        if !perform({ try engine.startSession(input: input) }) {
+            refreshInputs()
+        }
+    }
+
+    func toggleArmed(_ channel: UInt16) {
+        perform { try engine?.toggleArmed(channel: channel) }
+    }
+
+    func record() {
+        guard perform({ try engine?.startRecording() }) else { return }
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiated,
+            reason: "Recording"
+        )
+    }
+
+    func stop() {
+        perform { try engine?.stopRecording() }
+        if let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+        }
+        activity = nil
+    }
+
+    func markTake(_ name: String) {
+        perform { try engine?.markTake(name: name) }
+    }
+
+    @discardableResult
+    private func perform(_ change: () throws -> Void) -> Bool {
+        defer { refresh() }
+        do {
+            try change()
+            message = nil
+            return true
+        } catch {
+            message = describe(error)
+            return false
+        }
+    }
+
+    private func needsMicrophone(_ input: String) -> Bool {
+        #if DEBUG
+        return !input.hasPrefix("Fake (")
+        #else
+        return true
+        #endif
+    }
+}
+
+private func describe(_ error: Error) -> String {
+    if case let EngineError.Refused(message) = error {
+        return message
+    }
+    return error.localizedDescription
+}

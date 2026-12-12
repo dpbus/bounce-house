@@ -61,11 +61,15 @@ pub enum Transport {
 }
 
 #[derive(uniffi::Record)]
-pub struct ChannelStrip {
+pub struct Channel {
     pub index: u16,
     pub label: Option<String>,
     pub armed: bool,
-    /// Linear, 0.0 to 1.0 and beyond for overs.
+}
+
+/// One channel's meter. Linear, 0.0 to 1.0 and beyond for overs.
+#[derive(uniffi::Record)]
+pub struct Meter {
     pub level: f32,
     pub peak_hold: f32,
 }
@@ -86,14 +90,17 @@ pub struct TakeRow {
     pub bounce: Bounce,
 }
 
-/// Everything a frame draws, copied out under one short lock.
+/// The state that changes now and then, for views to observe. Levels
+/// change every frame and come from `meters` instead.
 #[derive(uniffi::Record)]
 pub struct Snapshot {
+    /// The open session's name; none on the home screen.
+    pub session: Option<String>,
     pub transport: Transport,
     /// The live device's name while setting up or recording.
     pub input: Option<String>,
     pub recorded_secs: u64,
-    pub channels: Vec<ChannelStrip>,
+    pub channels: Vec<Channel>,
     pub takes: Vec<TakeRow>,
     pub bounces_in_flight: u32,
 }
@@ -122,6 +129,11 @@ impl AppEngine {
                 sample_rate: d.input_sample_rate().0,
             })
             .collect()
+    }
+
+    /// The input the last session was started with, to offer first.
+    pub fn last_input(&self) -> Option<String> {
+        self.engine.lock().last_used().input.clone()
     }
 
     pub fn start_session(&self, input: String) -> Result<(), EngineError> {
@@ -169,20 +181,13 @@ impl AppEngine {
         let channels = app
             .recorder()
             .map(|r| {
-                let levels = r.meters.display_levels();
-                let holds = r.meters.peak_holds();
                 r.scene
                     .channels()
                     .iter()
-                    .map(|c| {
-                        let i = c.index as usize;
-                        ChannelStrip {
-                            index: c.index,
-                            label: c.label.clone(),
-                            armed: c.armed,
-                            level: levels.get(i).copied().unwrap_or(0.0),
-                            peak_hold: holds.get(i).copied().unwrap_or(0.0),
-                        }
+                    .map(|c| Channel {
+                        index: c.index,
+                        label: c.label.clone(),
+                        armed: c.armed,
                     })
                     .collect()
             })
@@ -204,6 +209,7 @@ impl AppEngine {
             })
             .unwrap_or_default();
         Snapshot {
+            session: app.session().map(|s| s.name.clone()),
             transport: app.transport().into(),
             input: app.recorder().map(|r| r.input_device.name().to_string()),
             recorded_secs: app.recording_duration_secs().unwrap_or(0),
@@ -211,6 +217,29 @@ impl AppEngine {
             takes,
             bounces_in_flight: app.bounces_in_flight() as u32,
         }
+    }
+
+    /// The live input's meters, in the same order as the snapshot's
+    /// channels. Cheap enough to call every frame.
+    pub fn meters(&self) -> Vec<Meter> {
+        let app = self.engine.lock();
+        let Some(recorder) = app.recorder() else {
+            return Vec::new();
+        };
+        let levels = recorder.meters.display_levels();
+        let holds = recorder.meters.peak_holds();
+        recorder
+            .scene
+            .channels()
+            .iter()
+            .map(|c| {
+                let i = c.index as usize;
+                Meter {
+                    level: levels.get(i).copied().unwrap_or(0.0),
+                    peak_hold: holds.get(i).copied().unwrap_or(0.0),
+                }
+            })
+            .collect()
     }
 
     /// Trouble the devices have reported since last asked, once each.

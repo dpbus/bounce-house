@@ -1,0 +1,304 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B0B0B0B0000000000000F001 /* bounce_ffi.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0B0B0B0000000000000E001 /* bounce_ffi.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		B0B0B0B0000000000000E001 /* bounce_ffi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = bounce_ffi.swift; path = ../target/swift/bounce_ffi.swift; sourceTree = SOURCE_ROOT; };
+		B0B0B0B0000000000000E002 /* BounceHouse.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BounceHouse.entitlements; sourceTree = "<group>"; };
+		B0B0B0B0000000000000E003 /* Bounce House.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Bounce House.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		B0B0B0B0000000000000D001 /* BounceHouse */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = BounceHouse;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B0B0B0B0000000000000A002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B0B0B0B0000000000000C001 = {
+			isa = PBXGroup;
+			children = (
+				B0B0B0B0000000000000D001 /* BounceHouse */,
+				B0B0B0B0000000000000C002 /* Engine */,
+				B0B0B0B0000000000000C003 /* Config */,
+				B0B0B0B0000000000000C004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		B0B0B0B0000000000000C002 /* Engine */ = {
+			isa = PBXGroup;
+			children = (
+				B0B0B0B0000000000000E001 /* bounce_ffi.swift */,
+			);
+			name = Engine;
+			sourceTree = "<group>";
+		};
+		B0B0B0B0000000000000C003 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				B0B0B0B0000000000000E002 /* BounceHouse.entitlements */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		B0B0B0B0000000000000C004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B0B0B0B0000000000000E003 /* Bounce House.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		B0B0B0B0000000000000B001 /* BounceHouse */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B0B0B0B000000000000091F2 /* Build configuration list for PBXNativeTarget "BounceHouse" */;
+			buildPhases = (
+				B0B0B0B0000000000000A004 /* Build engine */,
+				B0B0B0B0000000000000A001 /* Sources */,
+				B0B0B0B0000000000000A002 /* Frameworks */,
+				B0B0B0B0000000000000A003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B0B0B0B0000000000000D001 /* BounceHouse */,
+			);
+			name = BounceHouse;
+			productName = BounceHouse;
+			productReference = B0B0B0B0000000000000E003 /* Bounce House.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		B0B0B0B000000000000090F0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+			};
+			buildConfigurationList = B0B0B0B000000000000091F1 /* Build configuration list for PBXProject "BounceHouse" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = B0B0B0B0000000000000C001;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B0B0B0B0000000000000C004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				B0B0B0B0000000000000B001 /* BounceHouse */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B0B0B0B0000000000000A003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		B0B0B0B0000000000000A004 /* Build engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build engine";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/../target/swift/bounce_ffi.swift",
+				"$(SRCROOT)/../target/swift/libbounce_ffi.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/../scripts/build-engine.sh\" \"$CONFIGURATION\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B0B0B0B0000000000000A001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B0B0B0B0000000000000F001 /* bounce_ffi.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		B0B0B0B000000000000092D1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		B0B0B0B000000000000092D2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		B0B0B0B000000000000092E1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = Config/BounceHouse.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Bounce House";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bounce House records the inputs of your audio interface.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../target/swift";
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"-lbounce_ffi",
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					AudioUnit,
+				);
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/../target/swift/bounce_ffiFFI.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = io.pixelbus.bouncehouse;
+				PRODUCT_MODULE_NAME = BounceHouse;
+				PRODUCT_NAME = "Bounce House";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		B0B0B0B000000000000092E2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_ENTITLEMENTS = Config/BounceHouse.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Bounce House";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Bounce House records the inputs of your audio interface.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/../target/swift";
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"-lbounce_ffi",
+					"-framework",
+					CoreAudio,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					AudioUnit,
+				);
+				OTHER_SWIFT_FLAGS = "-Xcc -fmodule-map-file=$(SRCROOT)/../target/swift/bounce_ffiFFI.modulemap";
+				PRODUCT_BUNDLE_IDENTIFIER = io.pixelbus.bouncehouse;
+				PRODUCT_MODULE_NAME = BounceHouse;
+				PRODUCT_NAME = "Bounce House";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		B0B0B0B000000000000091F1 /* Build configuration list for PBXProject "BounceHouse" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0B0B0B000000000000092D1 /* Debug */,
+				B0B0B0B000000000000092D2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B0B0B0B000000000000091F2 /* Build configuration list for PBXNativeTarget "BounceHouse" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B0B0B0B000000000000092E1 /* Debug */,
+				B0B0B0B000000000000092E2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = B0B0B0B000000000000090F0 /* Project object */;
+}

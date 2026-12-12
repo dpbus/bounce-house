@@ -1,20 +1,44 @@
 #!/usr/bin/env bash
 # Builds the engine for the Mac app: the static library and its Swift
-# bindings, into target/swift. Pass "release" for an optimized build.
+# bindings, into target/swift. Takes the profile, "debug" or "release",
+# in any case, so Xcode can pass $CONFIGURATION.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-profile="${1:-debug}"
+# Xcode's environment (its SDK, deployment target and PATH) would make
+# cargo rebuild everything and can break LAME's configure, so build
+# exactly as a terminal would.
+if [ -n "${XCODE_VERSION_ACTUAL:-}" ]; then
+  exec env -i HOME="$HOME" USER="${USER:-}" TMPDIR="${TMPDIR:-/tmp}" \
+    PATH="$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    "$0" "${1:-debug}"
+fi
+
+profile=$(echo "${1:-debug}" | tr '[:upper:]' '[:lower:]')
+
+# The app's deployment target, so LAME's C isn't built for a newer macOS
+# than the app runs on. Its own target dir keeps plain cargo builds,
+# which don't set it, from rebuilding LAME every time.
+export MACOSX_DEPLOYMENT_TARGET=26.0
+export CARGO_TARGET_DIR=target/engine
 flags=()
 [ "$profile" = release ] && flags=(--release)
 
 cargo build -p bounce-ffi ${flags[@]+"${flags[@]}"}
 
 out=target/swift
-rm -rf "$out"
-mkdir -p "$out"
+fresh=$(mktemp -d)
+trap 'rm -rf "$fresh"' EXIT
 cargo run -q -p bounce-ffi --bin uniffi-bindgen -- generate \
-  --library "target/$profile/libbounce_ffi.dylib" \
+  --library "$CARGO_TARGET_DIR/$profile/libbounce_ffi.dylib" \
   --language swift \
-  --out-dir "$out"
-cp "target/$profile/libbounce_ffi.a" "$out/"
+  --out-dir "$fresh"
+cp "$CARGO_TARGET_DIR/$profile/libbounce_ffi.a" "$fresh/"
+
+# Only replace what changed, so Xcode doesn't recompile or relink for
+# nothing.
+mkdir -p "$out"
+for file in "$fresh"/*; do
+  name=$(basename "$file")
+  cmp -s "$file" "$out/$name" || cp "$file" "$out/$name"
+done
