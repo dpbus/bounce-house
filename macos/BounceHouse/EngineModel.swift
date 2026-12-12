@@ -42,6 +42,19 @@ final class EngineModel {
         snapshot = fresh
     }
 
+    /// Asked fresh rather than from `snapshot`, which can be a tenth of
+    /// a second old.
+    var isRolling: Bool {
+        switch engine?.snapshot().transport {
+        case .recording, .paused: true
+        default: false
+        }
+    }
+
+    var bouncesInFlight: UInt32 {
+        engine?.snapshot().bouncesInFlight ?? 0
+    }
+
     func refreshInputs() {
         inputs = engine?.inputs() ?? []
         if !inputs.contains(where: { $0.name == selectedInput }) {
