@@ -161,10 +161,14 @@ impl App {
     }
 
     pub fn recording_duration_secs(&self) -> Option<u64> {
+        self.recording_duration_millis().map(|ms| ms / 1000)
+    }
+
+    pub fn recording_duration_millis(&self) -> Option<u64> {
         let session = self.session()?;
         let sr = (session.sample_rate().0 as u64).max(1);
         let samples = self.rel_sample_position().or(session.end_sample())?;
-        Some(samples / sr)
+        Some(samples * 1000 / sr)
     }
 
     /// Trouble the input or output device has reported since last asked.
@@ -613,6 +617,12 @@ impl App {
     pub(crate) fn cycle_waveform_window(&mut self) {
         if let Some(recorder) = self.recorder_mut() {
             recorder.cycle_waveform_window();
+        }
+    }
+
+    pub(crate) fn set_waveform_window(&mut self, secs: u64) {
+        if let Some(recorder) = self.recorder_mut() {
+            recorder.level_history.set_window(secs);
         }
     }
 }

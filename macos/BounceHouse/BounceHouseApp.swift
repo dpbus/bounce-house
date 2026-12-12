@@ -7,10 +7,10 @@ struct BounceHouseApp: App {
     var body: some Scene {
         Window("Bounce House", id: "main") {
             ContentView()
-                .frame(minWidth: 720, minHeight: 640)
+                .frame(minWidth: 1000, minHeight: 600)
                 .environment(delegate.model)
         }
-        .defaultSize(width: 960, height: 720)
+        .defaultSize(width: 1200, height: 760)
         .commands {
             CommandMenu("Transport") {
                 Button("Record") { delegate.model.record() }

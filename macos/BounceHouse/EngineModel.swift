@@ -101,8 +101,18 @@ final class EngineModel {
         activity = nil
     }
 
-    func cycleWaveformWindow() {
-        perform { try engine?.cycleWaveformWindow() }
+    var waveformWindows: [UInt64] { engine?.waveformWindows() ?? [] }
+
+    func setWaveformWindow(_ secs: UInt64) {
+        perform { try engine?.setWaveformWindow(secs: secs) }
+    }
+
+    func togglePause() {
+        if snapshot?.transport == .paused {
+            perform { try engine?.resume() }
+        } else {
+            perform { try engine?.pause() }
+        }
     }
 
     func markTake(_ name: String) {

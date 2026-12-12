@@ -33,7 +33,7 @@ impl Recorder {
             levels_consumer,
             scene: fresh,
             meters: Meters::new(n),
-            level_history: LevelHistory::new(),
+            level_history: LevelHistory::new(n),
             capture: None,
             since: Local::now(),
         })
@@ -76,7 +76,8 @@ impl Recorder {
         while let Ok(obs) = self.levels_consumer.pop() {
             self.meters.observe(&obs);
             let combined = combined_armed_peak(&obs.channel_peaks, self.scene.channels());
-            self.level_history.push(obs.sample, combined, recorded);
+            self.level_history
+                .push(obs.sample, combined, recorded, &obs.channel_peaks);
         }
         self.meters.decay();
         self.level_history.evict_old(

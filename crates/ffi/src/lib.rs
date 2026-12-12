@@ -10,6 +10,7 @@ use bounce_core::audio::DeviceInfo;
 use bounce_core::availability::Unavailable;
 use bounce_core::dispatch::{Action, dispatch};
 use bounce_core::last_used::LastUsed;
+use bounce_core::level_history::WAVEFORM_WINDOWS_SECS;
 use bounce_core::mode::TransportMode;
 use bounce_core::settings::{self, Settings};
 use bounce_core::timeline::BounceStatus;
@@ -143,20 +144,24 @@ pub struct Meter {
     pub peak_hold: f32,
 }
 
-/// The live input's recent history, scrolling, sized for one view.
+/// Every input's recent history, scrolling, sized for one view.
 #[derive(uniffi::Record)]
-pub struct Waveform {
+pub struct LiveTracks {
     pub window_secs: u64,
-    /// Left to right; `None` where there's no audio yet.
-    pub columns: Vec<Option<WaveColumn>>,
+    /// One lane per channel, in the snapshot's order.
+    pub lanes: Vec<Lane>,
     pub markers: Vec<WaveMarker>,
+    pub takes: Vec<TakeSpan>,
 }
 
+/// One input's waveform, left to right.
 #[derive(uniffi::Record)]
-pub struct WaveColumn {
-    /// Linear peak, as a `Meter`'s level.
-    pub level: f32,
-    pub recorded: bool,
+pub struct Lane {
+    /// Linear peaks, as a `Meter`'s level; negative where there's no
+    /// audio yet.
+    pub levels: Vec<f32>,
+    /// Whether each column was recorded.
+    pub recorded: Vec<bool>,
 }
 
 #[derive(uniffi::Record)]
@@ -164,6 +169,16 @@ pub struct WaveMarker {
     pub column: u32,
     /// The color of the take it bounds, as `TakeRow::color`.
     pub take_color: Option<u8>,
+}
+
+/// The columns a take covers, clipped to the view.
+#[derive(uniffi::Record)]
+pub struct TakeSpan {
+    pub start_column: u32,
+    pub end_column: u32,
+    pub name: String,
+    pub color: u8,
+    pub bounce: Bounce,
 }
 
 #[derive(uniffi::Enum)]
@@ -199,6 +214,8 @@ pub struct Snapshot {
     pub bounces_in_flight: u32,
     /// How far back the live waveform reaches, while there is one.
     pub waveform_window_secs: Option<u64>,
+    /// The live input's rate, while there is one.
+    pub sample_rate: Option<u32>,
 }
 
 #[derive(uniffi::Object)]
@@ -255,6 +272,14 @@ impl AppEngine {
 
     pub fn stop_recording(&self) -> Result<(), EngineError> {
         self.send(Action::StopRecording)
+    }
+
+    pub fn pause(&self) -> Result<(), EngineError> {
+        self.send(Action::Pause)
+    }
+
+    pub fn resume(&self) -> Result<(), EngineError> {
+        self.send(Action::Resume)
     }
 
     /// Drops a marker where recording is and names the segment it
@@ -315,7 +340,14 @@ impl AppEngine {
             takes,
             bounces_in_flight: app.bounces_in_flight() as u32,
             waveform_window_secs: app.recorder().map(|r| r.level_history.window_secs()),
+            sample_rate: app.recorder().map(|r| r.input_device.sample_rate().0),
         }
+    }
+
+    /// How far into the recording, in milliseconds, for a clock that
+    /// shows fractions of a second. Cheap enough to call every frame.
+    pub fn clock_millis(&self) -> u64 {
+        self.engine.lock().recording_duration_millis().unwrap_or(0)
     }
 
     /// The live input's meters, in the same order as the snapshot's
@@ -341,19 +373,25 @@ impl AppEngine {
             .collect()
     }
 
-    /// The live waveform `columns` wide, or nothing outside a live
+    /// Every input's waveform `columns` wide, or nothing outside a live
     /// session. Cheap enough to call every frame.
-    pub fn live_waveform(&self, columns: u32) -> Option<Waveform> {
+    pub fn live_tracks(&self, columns: u32) -> Option<LiveTracks> {
         let app = self.engine.lock();
-        let wave = app.live_waveform(columns as usize)?;
-        Some(Waveform {
-            window_secs: wave.window_secs,
-            columns: wave
-                .amps
+        let tracks = app.live_tracks(columns as usize)?;
+        Some(LiveTracks {
+            window_secs: tracks.window_secs,
+            lanes: tracks
+                .channels
                 .into_iter()
-                .map(|amp| amp.map(|(level, recorded)| WaveColumn { level, recorded }))
+                .map(|amps| Lane {
+                    levels: amps
+                        .iter()
+                        .map(|a| a.map_or(-1.0, |(level, _)| level))
+                        .collect(),
+                    recorded: amps.iter().map(|a| a.is_some_and(|(_, r)| r)).collect(),
+                })
                 .collect(),
-            markers: wave
+            markers: tracks
                 .markers
                 .into_iter()
                 .map(|m| WaveMarker {
@@ -361,7 +399,27 @@ impl AppEngine {
                     take_color: m.color,
                 })
                 .collect(),
+            takes: tracks
+                .takes
+                .into_iter()
+                .map(|t| TakeSpan {
+                    start_column: t.start_col as u32,
+                    end_column: t.end_col as u32,
+                    name: t.name,
+                    color: t.color,
+                    bounce: t.bounce.into(),
+                })
+                .collect(),
         })
+    }
+
+    /// The lengths the live waveform can show, shortest first.
+    pub fn waveform_windows(&self) -> Vec<u64> {
+        WAVEFORM_WINDOWS_SECS.to_vec()
+    }
+
+    pub fn set_waveform_window(&self, secs: u64) -> Result<(), EngineError> {
+        self.send(Action::SetWaveformWindow { secs })
     }
 
     pub fn cycle_waveform_window(&self) -> Result<(), EngineError> {

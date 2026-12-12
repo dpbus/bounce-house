@@ -1,8 +1,8 @@
-use std::collections::VecDeque;
-
 use crate::app::App;
 use crate::level_history::LevelSample;
 use crate::mode::Mode;
+use crate::recorder::Recorder;
+use crate::timeline::BounceStatus;
 
 /// One column's loudness, and whether it was recorded audio.
 pub type Amp = Option<(f32, bool)>;
@@ -15,49 +15,120 @@ pub struct MarkerColumn {
     pub color: Option<u8>,
 }
 
-/// The last `window_secs` of input, squeezed into columns, scrolling.
+/// The last `window_secs` of the armed inputs, squeezed into columns,
+/// scrolling.
 pub struct LiveWaveform {
     pub window_secs: u64,
     pub amps: Vec<Amp>,
     pub markers: Vec<MarkerColumn>,
 }
 
+/// The last `window_secs` of every input, one row of columns each, in
+/// the scene's order, with the takes that fall in that stretch.
+pub struct LiveTracks {
+    pub window_secs: u64,
+    pub channels: Vec<Vec<Amp>>,
+    pub markers: Vec<MarkerColumn>,
+    pub takes: Vec<TakeSpan>,
+}
+
+/// The columns a take covers, clipped to the window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TakeSpan {
+    pub start_col: usize,
+    pub end_col: usize,
+    pub name: String,
+    pub color: u8,
+    pub bounce: BounceStatus,
+}
+
 impl App {
     /// The live waveform `cols` wide, or `None` outside live mode.
     pub fn live_waveform(&self, cols: usize) -> Option<LiveWaveform> {
+        let (recorder, layout) = self.live_layout(cols)?;
+        let history = &recorder.level_history;
+        Some(LiveWaveform {
+            window_secs: history.window_secs(),
+            amps: waveform_amps(history.samples_since(layout.leftmost_sample), &layout),
+            markers: self.live_markers(&layout),
+        })
+    }
+
+    /// Every input's live waveform `cols` wide, or `None` outside live
+    /// mode.
+    pub fn live_tracks(&self, cols: usize) -> Option<LiveTracks> {
+        let (recorder, layout) = self.live_layout(cols)?;
+        let history = &recorder.level_history;
+        let channels = recorder
+            .scene
+            .channels()
+            .iter()
+            .map(|c| {
+                let samples =
+                    history.channel_samples_since(usize::from(c.index), layout.leftmost_sample);
+                waveform_amps(samples, &layout)
+            })
+            .collect();
+        let takes = self
+            .session()
+            .map(|session| {
+                session
+                    .timeline()
+                    .takes()
+                    .iter()
+                    .filter_map(|t| {
+                        let end = self.relative_to_absolute(t.end_sample)?;
+                        let end_col = layout.sample_to_column(end)?;
+                        let start = self.relative_to_absolute(t.start_sample)?;
+                        Some(TakeSpan {
+                            start_col: layout.sample_to_column(start).unwrap_or(0),
+                            end_col,
+                            name: t.name.clone(),
+                            color: t.color_index,
+                            bounce: t.bounce_status,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(LiveTracks {
+            window_secs: history.window_secs(),
+            channels,
+            markers: self.live_markers(&layout),
+            takes,
+        })
+    }
+
+    fn live_layout(&self, cols: usize) -> Option<(&Recorder, WaveformLayout)> {
         let Some(Mode::Live(recorder)) = self.deck().map(|d| &d.mode) else {
             return None;
         };
         if cols == 0 {
             return None;
         }
-        let history = &recorder.level_history;
         let layout = WaveformLayout::new(
-            history.window_secs(),
+            recorder.level_history.window_secs(),
             cols,
             recorder.input_device.sample_rate().0 as u64,
             recorder.input_device.sample_position(),
         );
-        let markers = self
-            .session()
-            .map(|session| {
-                let timeline = session.timeline();
-                timeline
-                    .markers()
-                    .iter()
-                    .filter_map(|m| {
-                        let col = layout.sample_to_column(self.relative_to_absolute(m.sample)?)?;
-                        let color = timeline.marker_color_index(m.sample);
-                        Some(MarkerColumn { col, color })
-                    })
-                    .collect()
+        Some((recorder, layout))
+    }
+
+    fn live_markers(&self, layout: &WaveformLayout) -> Vec<MarkerColumn> {
+        let Some(session) = self.session() else {
+            return Vec::new();
+        };
+        let timeline = session.timeline();
+        timeline
+            .markers()
+            .iter()
+            .filter_map(|m| {
+                let col = layout.sample_to_column(self.relative_to_absolute(m.sample)?)?;
+                let color = timeline.marker_color_index(m.sample);
+                Some(MarkerColumn { col, color })
             })
-            .unwrap_or_default();
-        Some(LiveWaveform {
-            window_secs: history.window_secs(),
-            amps: waveform_amps(history.samples(), &layout),
-            markers,
-        })
+            .collect()
     }
 }
 
@@ -105,7 +176,10 @@ impl WaveformLayout {
 /// ones forward-fill from the previous value: each entry represents the
 /// span from its capture moment to the next entry's, so missing buckets
 /// inherit continuity rather than rendering as gaps.
-fn waveform_amps(history: &VecDeque<LevelSample>, layout: &WaveformLayout) -> Vec<Amp> {
+fn waveform_amps(
+    history: impl IntoIterator<Item = LevelSample>,
+    layout: &WaveformLayout,
+) -> Vec<Amp> {
     let mut buckets: Vec<Amp> = vec![None; layout.cols];
     let mut last_off_left: Amp = None;
 
@@ -140,6 +214,8 @@ fn waveform_amps(history: &VecDeque<LevelSample>, layout: &WaveformLayout) -> Ve
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use super::*;
 
     fn layout_at(window_secs: u64, cols: usize, current_sample: u64) -> WaveformLayout {
@@ -215,7 +291,7 @@ mod tests {
     #[test]
     fn waveform_amps_fills_gaps_from_the_entry_before() {
         let layout = layout_at(10, 100, 480_000);
-        let amps = waveform_amps(&history(&[(240_000, 0.5), (249_600, 0.25)]), &layout);
+        let amps = waveform_amps(history(&[(240_000, 0.5), (249_600, 0.25)]), &layout);
         let col = layout.sample_to_column(240_000).unwrap();
         assert_eq!(amps[col], Some((0.5, true)));
         assert_eq!(amps[col + 1], Some((0.5, true)), "the gap carries 0.5 on");
@@ -225,7 +301,7 @@ mod tests {
     #[test]
     fn waveform_amps_leaves_columns_past_the_latest_entry_empty() {
         let layout = layout_at(10, 100, 480_000);
-        let amps = waveform_amps(&history(&[(240_000, 0.5)]), &layout);
+        let amps = waveform_amps(history(&[(240_000, 0.5)]), &layout);
         let col = layout.sample_to_column(240_000).unwrap();
         assert!(amps[col + 1..].iter().all(Option::is_none));
     }
