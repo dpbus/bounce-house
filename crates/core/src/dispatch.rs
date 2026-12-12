@@ -3,11 +3,18 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use crate::app::{App, AppError};
+use crate::audio::DeviceInfo;
 use crate::player::Seek;
 use crate::template::Template;
 use crate::timeline::{MergeDirection, SegmentId};
 
 pub enum Action {
+    /// Opens `input` and starts a session on it, set up as `template`
+    /// says.
+    StartSession {
+        input: DeviceInfo,
+        template: Option<Template>,
+    },
     StartRecording,
     StopRecording,
     Pause,
@@ -39,6 +46,13 @@ pub enum Action {
     },
     SaveTemplate(String),
     LoadTemplate(Template),
+    /// Saves the template the last session changed back to its file.
+    UpdateTemplate,
+    SetFolders {
+        sessions: String,
+        bounces: String,
+        templates: String,
+    },
     ToggleArmed(u16),
     SetLabel(u16, Option<String>),
     CycleWaveformWindow,
@@ -46,6 +60,7 @@ pub enum Action {
 
 pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
     match action {
+        Action::StartSession { input, template } => app.start_session(&input, template.as_ref())?,
         Action::StartRecording => app.start_recording()?,
         Action::StopRecording => app.stop_recording(),
         Action::Pause => app.pause()?,
@@ -64,6 +79,12 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         Action::MergeSegments { source, target } => app.merge_segments(source, target),
         Action::SaveTemplate(name) => app.save_template(&name)?,
         Action::LoadTemplate(template) => app.load_template(&template),
+        Action::UpdateTemplate => app.update_template()?,
+        Action::SetFolders {
+            sessions,
+            bounces,
+            templates,
+        } => app.set_folders(&sessions, &bounces, &templates)?,
         Action::ToggleArmed(channel) => app.toggle_armed(channel),
         Action::SetLabel(channel, label) => app.set_label(channel, label),
         Action::CycleWaveformWindow => app.cycle_waveform_window(),

@@ -22,14 +22,14 @@ use crate::template::{self, Origin, Template};
 use crate::timeline::{MarkerRefusal, MergeDirection, SegmentId, Take};
 
 pub struct App {
-    pub settings: Settings,
-    pub bouncer: Bouncer,
+    pub(crate) settings: Settings,
+    pub(crate) bouncer: Bouncer,
     /// The input and template the home screen offers next.
-    pub last_used: LastUsed,
-    pub stage: Stage,
+    pub(crate) last_used: LastUsed,
+    pub(crate) stage: Stage,
     /// A template the last session changed, for home to offer to
     /// update.
-    pub template_offer: Option<Template>,
+    pub(crate) template_offer: Option<Template>,
 }
 
 /// Choosing what to do, or working on one session.
@@ -55,6 +55,7 @@ pub enum AppError {
     /// Not possible right now; `App::check` says the same beforehand.
     Unavailable(Unavailable),
     SessionUnreadable(io::Error),
+    InputUnavailable(InputError),
     Io(io::Error),
 }
 
@@ -63,6 +64,7 @@ impl fmt::Display for AppError {
         match self {
             AppError::Unavailable(why) => why.fmt(f),
             AppError::SessionUnreadable(err) => write!(f, "couldn't read session: {err}"),
+            AppError::InputUnavailable(err) => err.fmt(f),
             AppError::Io(err) => err.fmt(f),
         }
     }
@@ -73,6 +75,12 @@ impl std::error::Error for AppError {}
 impl From<Unavailable> for AppError {
     fn from(why: Unavailable) -> Self {
         AppError::Unavailable(why)
+    }
+}
+
+impl From<InputError> for AppError {
+    fn from(err: InputError) -> Self {
+        AppError::InputUnavailable(err)
     }
 }
 
@@ -91,6 +99,14 @@ impl App {
             stage: Stage::Home,
             template_offer: None,
         }
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn last_used(&self) -> &LastUsed {
+        &self.last_used
     }
 
     pub fn deck(&self) -> Option<&Deck> {
@@ -172,7 +188,7 @@ impl App {
     }
 
     /// Plays one segment, replacing whatever is playing.
-    pub fn play_segment(&mut self, segment: SegmentId) -> Result<(), AppError> {
+    pub(crate) fn play_segment(&mut self, segment: SegmentId) -> Result<(), AppError> {
         let session = self.session().ok_or(Unavailable::NoSession)?;
         let Some((start, end)) = session.timeline().segment(segment) else {
             return Ok(());
@@ -181,7 +197,7 @@ impl App {
     }
 
     /// Pauses, or plays on from the playhead.
-    pub fn toggle_playback(&mut self) -> Result<(), AppError> {
+    pub(crate) fn toggle_playback(&mut self) -> Result<(), AppError> {
         if self.transport() == TransportMode::Playing {
             self.stop_playback();
             return Ok(());
@@ -194,7 +210,7 @@ impl App {
     }
 
     /// Moves the playhead, playing on from there if it was playing.
-    pub fn seek(&mut self, seek: Seek) -> Result<(), AppError> {
+    pub(crate) fn seek(&mut self, seek: Seek) -> Result<(), AppError> {
         self.check(Kind::Seek)?;
         let deck = deck_mut(&mut self.stage)?;
         let player = deck.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
@@ -220,7 +236,7 @@ impl App {
         Ok(())
     }
 
-    pub fn stop_playback(&mut self) {
+    pub(crate) fn stop_playback(&mut self) {
         if let Stage::Deck(Deck {
             mode: Mode::Review(player),
             ..
@@ -246,7 +262,7 @@ impl App {
     /// Opens `input` and starts a session to record from it, armed and
     /// labelled as `template` says. The session takes the rate the input
     /// actually opened at, which can differ from when it was listed.
-    pub fn start_session(
+    pub(crate) fn start_session(
         &mut self,
         input: &DeviceInfo,
         template: Option<&Template>,
@@ -272,7 +288,7 @@ impl App {
         Ok(())
     }
 
-    pub fn start_recording(&mut self) -> Result<(), AppError> {
+    pub(crate) fn start_recording(&mut self) -> Result<(), AppError> {
         self.check(Kind::Record)?;
         let deck = deck_mut(&mut self.stage)?;
         let recorder = deck
@@ -299,7 +315,7 @@ impl App {
     /// Opens the session saved in `dir` for review, in place of any
     /// open one. Refused while recording. Bounces it never finished are
     /// restarted.
-    pub fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
+    pub(crate) fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
         self.check(Kind::OpenSession)?;
         if self.session().is_some_and(|s| s.dir() == dir) {
             return Ok(());
@@ -335,7 +351,7 @@ impl App {
     }
 
     /// Back to the home screen, to start another session or open one.
-    pub fn go_home(&mut self) -> Result<(), AppError> {
+    pub(crate) fn go_home(&mut self) -> Result<(), AppError> {
         self.check(Kind::NewSession)?;
         self.leave_deck();
         Ok(())
@@ -352,7 +368,7 @@ impl App {
 
     /// Ends the recording and switches to reviewing it, which closes
     /// the input.
-    pub fn stop_recording(&mut self) {
+    pub(crate) fn stop_recording(&mut self) {
         let Stage::Deck(deck) = &mut self.stage else {
             return;
         };
@@ -382,7 +398,7 @@ impl App {
 
     /// Marks where recording is up to, or in review where the
     /// playhead is.
-    pub fn drop_marker(&mut self) -> Result<(), AppError> {
+    pub(crate) fn drop_marker(&mut self) -> Result<(), AppError> {
         self.check(Kind::Mark)?;
         if let Some(rel) = self.rel_sample_position() {
             deck_mut(&mut self.stage)?.session.drop_marker(rel);
@@ -400,7 +416,7 @@ impl App {
 
     /// Removes the last marker while recording, or in review the one
     /// the playhead is on.
-    pub fn delete_marker(&mut self) -> Result<(), AppError> {
+    pub(crate) fn delete_marker(&mut self) -> Result<(), AppError> {
         self.check(Kind::Unmark)?;
         let deck = deck_mut(&mut self.stage)?;
         if deck.mode.recorder().is_some() {
@@ -422,7 +438,7 @@ impl App {
 
     /// Names a segment as a take and dispatches its bounce. Trims the
     /// name; silently no-ops for an empty name or an unnameable segment.
-    pub fn create_take(&mut self, segment: SegmentId, name: &str) {
+    pub(crate) fn create_take(&mut self, segment: SegmentId, name: &str) {
         let Some(name) = normalized_take_name(name) else {
             return;
         };
@@ -436,7 +452,7 @@ impl App {
 
     /// Merges a segment into its neighbour and bounces the merged take,
     /// if the merge produced one.
-    pub fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) {
+    pub(crate) fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) {
         let Stage::Deck(deck) = &mut self.stage else {
             return;
         };
@@ -460,7 +476,7 @@ impl App {
 
     /// Deletes the take and its MP3. A bounce still running for it no
     /// longer counts as in flight.
-    pub fn delete_take(&mut self, take_id: Uuid) {
+    pub(crate) fn delete_take(&mut self, take_id: Uuid) {
         if let Stage::Deck(deck) = &mut self.stage
             && deck.session.delete_take(take_id)
         {
@@ -469,7 +485,7 @@ impl App {
     }
 
     /// Trims the name; silently no-ops for an empty name or unknown take.
-    pub fn rename_take(&mut self, take_id: Uuid, name: &str) {
+    pub(crate) fn rename_take(&mut self, take_id: Uuid, name: &str) {
         let Some(name) = normalized_take_name(name) else {
             return;
         };
@@ -478,7 +494,7 @@ impl App {
         }
     }
 
-    pub fn save_template(&mut self, name: &str) -> Result<(), AppError> {
+    pub(crate) fn save_template(&mut self, name: &str) -> Result<(), AppError> {
         self.check(Kind::SaveTemplate)?;
         let Stage::Deck(deck) = &mut self.stage else {
             return Err(Unavailable::NoSession.into());
@@ -506,19 +522,31 @@ impl App {
 
     /// Saves the template the session changed back to its file. The
     /// offer stays if saving fails, so it can be tried again.
-    pub fn update_template(&mut self) -> io::Result<Option<String>> {
+    pub(crate) fn update_template(&mut self) -> io::Result<()> {
         let pending = match &mut self.stage {
             Stage::Deck(deck) => &mut deck.template_update,
             Stage::Home => &mut self.template_offer,
         };
         let Some(template) = pending.as_ref() else {
-            return Ok(None);
+            return Ok(());
         };
         let path = template.file.clone().unwrap_or_else(|| {
             template::path_for_name(&self.settings.templates_dir, &template.name)
         });
         template.save(&path)?;
-        Ok(pending.take().map(|t| t.name))
+        *pending = None;
+        Ok(())
+    }
+
+    /// Points the sessions, bounces and templates folders at new
+    /// places, creating them, and saves the settings.
+    pub(crate) fn set_folders(
+        &mut self,
+        sessions: &str,
+        bounces: &str,
+        templates: &str,
+    ) -> io::Result<()> {
+        self.settings.update_paths(sessions, bounces, templates)
     }
 
     pub fn list_templates(&self) -> Vec<Template> {
@@ -532,7 +560,7 @@ impl App {
         }
     }
 
-    pub fn load_template(&mut self, template: &Template) {
+    pub(crate) fn load_template(&mut self, template: &Template) {
         let Stage::Deck(deck) = &mut self.stage else {
             return;
         };
@@ -550,13 +578,13 @@ impl App {
         self.recorder_mut().map(|r| &mut r.scene)
     }
 
-    pub fn toggle_armed(&mut self, channel_index: u16) {
+    pub(crate) fn toggle_armed(&mut self, channel_index: u16) {
         if let Some(scene) = self.scene_mut() {
             scene.toggle_armed(channel_index);
         }
     }
 
-    pub fn set_label(&mut self, channel_index: u16, label: Option<String>) {
+    pub(crate) fn set_label(&mut self, channel_index: u16, label: Option<String>) {
         if let Some(scene) = self.scene_mut() {
             scene.set_label(channel_index, label);
         }
@@ -566,7 +594,7 @@ impl App {
         self.recorder_mut().and_then(Recorder::capture_mut)
     }
 
-    pub fn pause(&mut self) -> Result<(), AppError> {
+    pub(crate) fn pause(&mut self) -> Result<(), AppError> {
         self.check(Kind::Pause)?;
         if let Some(capture) = self.capture_mut() {
             capture.pause();
@@ -574,7 +602,7 @@ impl App {
         Ok(())
     }
 
-    pub fn resume(&mut self) -> Result<(), AppError> {
+    pub(crate) fn resume(&mut self) -> Result<(), AppError> {
         self.check(Kind::Resume)?;
         if let Some(capture) = self.capture_mut() {
             capture.resume();
@@ -582,7 +610,7 @@ impl App {
         Ok(())
     }
 
-    pub fn cycle_waveform_window(&mut self) {
+    pub(crate) fn cycle_waveform_window(&mut self) {
         if let Some(recorder) = self.recorder_mut() {
             recorder.cycle_waveform_window();
         }
@@ -611,7 +639,48 @@ fn refusal(why: MarkerRefusal) -> Unavailable {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::dispatch::{Action, dispatch};
+    use crate::scene::Scene;
+
+    fn home_offering(file: PathBuf) -> App {
+        let mut app = App::new(Settings::default(), LastUsed::default());
+        app.template_offer = Some(Template {
+            name: "Practice".into(),
+            device_name: "Apollo".into(),
+            scene: Scene::default(),
+            file: Some(file),
+        });
+        app
+    }
+
+    #[test]
+    fn update_template_saves_the_offer_and_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("practice.toml");
+        let mut app = home_offering(file.clone());
+        dispatch(Action::UpdateTemplate, &mut app).unwrap();
+        assert!(file.exists());
+        assert!(app.pending_template_update().is_none());
+    }
+
+    #[test]
+    fn update_template_keeps_the_offer_when_saving_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, "").unwrap();
+        let mut app = home_offering(blocker.join("practice.toml"));
+        assert!(dispatch(Action::UpdateTemplate, &mut app).is_err());
+        assert!(app.pending_template_update().is_some());
+    }
+
+    #[test]
+    fn update_template_with_nothing_offered_does_nothing() {
+        let mut app = App::new(Settings::default(), LastUsed::default());
+        dispatch(Action::UpdateTemplate, &mut app).unwrap();
+    }
 
     #[test]
     fn normalized_take_name_trims_whitespace() {

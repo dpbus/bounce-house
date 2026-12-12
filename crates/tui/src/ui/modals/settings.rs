@@ -6,6 +6,7 @@ use ratatui::widgets::Paragraph;
 
 use bounce_core::app::App;
 use bounce_core::disk_space;
+use bounce_core::dispatch::{Action, dispatch};
 use bounce_core::paths::{self, Completion, tilde};
 use bounce_core::session;
 use bounce_core::settings::Settings;
@@ -92,11 +93,12 @@ impl SettingsModal {
             KeyCode::Up => self.focused = (self.focused + FOLDERS.len() - 1) % FOLDERS.len(),
             KeyCode::Tab => self.complete(matches),
             KeyCode::Enter => {
-                match app.settings.update_paths(
-                    self.bufs[0].value(),
-                    self.bufs[1].value(),
-                    self.bufs[2].value(),
-                ) {
+                let folders = Action::SetFolders {
+                    sessions: self.bufs[0].value().to_string(),
+                    bounces: self.bufs[1].value().to_string(),
+                    templates: self.bufs[2].value().to_string(),
+                };
+                match dispatch(folders, app) {
                     Ok(()) => return ModalOutcome::Close,
                     Err(e) => self.error = Some(e.to_string()),
                 }

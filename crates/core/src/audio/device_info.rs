@@ -6,6 +6,7 @@ use crate::units::SampleRate;
 /// display "name — N in / M out" without starting any audio streams.
 /// Pass to `InputDevice::start(&info)` (or future
 /// `OutputDevice::start(&info)`) to construct a running device.
+#[derive(Clone)]
 pub struct DeviceInfo {
     pub(super) cpal_device: cpal::Device,
     pub(super) name: String,

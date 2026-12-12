@@ -6,7 +6,7 @@ use ratatui::widgets::{Block, Borders, Padding};
 use bounce_core::app::App;
 use bounce_core::audio::DeviceFault;
 use bounce_core::availability::Unavailable;
-use bounce_core::dispatch::{Action, fire};
+use bounce_core::dispatch::{Action, dispatch, fire};
 use bounce_core::mode::TransportMode;
 use bounce_core::template::Template;
 
@@ -250,7 +250,7 @@ impl View {
             if matches!(key.code, KeyCode::Char('u' | 'U'))
                 && app.pending_template_update().is_some()
             {
-                if app.update_template().is_ok() {
+                if dispatch(Action::UpdateTemplate, app).is_ok() {
                     return input::Outcome::Quit;
                 }
                 self.confirm_quit = true;

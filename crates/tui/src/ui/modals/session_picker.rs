@@ -75,7 +75,7 @@ pub struct TakeSummary {
 
 impl SessionPickerModal {
     pub fn new(app: &App) -> Self {
-        let (entries, error) = match session::list(&app.settings) {
+        let (entries, error) = match session::list(app.settings()) {
             Ok(sessions) => (sessions.iter().map(SessionEntry::from).collect(), None),
             Err(_) => (Vec::new(), Some("Couldn't read the sessions folder")),
         };
@@ -211,7 +211,9 @@ pub fn error_message(err: &AppError) -> &'static str {
         AppError::SessionUnreadable(e) if e.kind() == io::ErrorKind::InvalidData => {
             "That session's file is damaged"
         }
-        AppError::SessionUnreadable(_) | AppError::Io(_) => "Couldn't read that session",
+        AppError::SessionUnreadable(_) | AppError::InputUnavailable(_) | AppError::Io(_) => {
+            "Couldn't read that session"
+        }
     }
 }
 

@@ -106,12 +106,12 @@ impl Home {
     /// `template` if one was given at launch.
     pub fn new(app: &App, template: Option<Template>) -> Self {
         let devices = DeviceInfo::list();
-        let device = index_named(&devices, app.last_used.input.as_deref(), DeviceInfo::name);
+        let device = index_named(&devices, app.last_used().input.as_deref(), DeviceInfo::name);
         let mut templates = app.list_templates();
         let wanted = template
             .as_ref()
             .map(Template::key)
-            .or(app.last_used.template.clone());
+            .or(app.last_used().template.clone());
         if let Some(t) = template
             && !templates.iter().any(|known| known.file == t.file)
         {
@@ -124,9 +124,9 @@ impl Home {
             device: device.unwrap_or(0),
             templates,
             template,
-            templates_dir: app.settings.templates_dir.clone(),
-            sessions_dir: app.settings.sessions_dir.clone(),
-            free_bytes: disk_space::free_bytes(&app.settings.sessions_dir),
+            templates_dir: app.settings().templates_dir.clone(),
+            sessions_dir: app.settings().sessions_dir.clone(),
+            free_bytes: disk_space::free_bytes(&app.settings().sessions_dir),
             sessions,
             side: Side::New,
             row: Row::Start,
@@ -135,7 +135,7 @@ impl Home {
             scroll_offset: Cell::new(0),
             message,
             confirm_quit: false,
-            offer: app.template_offer.as_ref().map(|t| t.name.clone()),
+            offer: app.pending_template_update().map(|t| t.name.clone()),
             settings: None,
         }
     }
@@ -144,7 +144,7 @@ impl Home {
     /// templates folder, keeping the one chosen, and the sessions and
     /// room in a new sessions folder.
     fn refresh_folders(&mut self, app: &App) {
-        let settings = &app.settings;
+        let settings = app.settings();
         if settings.templates_dir != self.templates_dir {
             let chosen = self.selected_template().cloned();
             self.templates_dir = settings.templates_dir.clone();
@@ -260,7 +260,7 @@ impl Home {
     }
 
     fn open_settings(&mut self, app: &App) {
-        self.settings = Some(SettingsModal::new(&app.settings));
+        self.settings = Some(SettingsModal::new(app.settings()));
     }
 
     fn activate(&mut self, app: &mut App) {
@@ -273,7 +273,11 @@ impl Home {
             Row::UpdateTemplate => self.update_template(app),
             Row::Start => match self.devices.get(self.device) {
                 Some(input) => {
-                    if let Err(err) = app.start_session(input, self.selected_template()) {
+                    let start = Action::StartSession {
+                        input: input.clone(),
+                        template: self.selected_template().cloned(),
+                    };
+                    if let Err(err) = dispatch(start, app) {
                         self.message = Some(format!("Couldn't open {}: {err}", input.name()));
                         self.refresh_devices();
                     }
@@ -308,28 +312,26 @@ impl Home {
     }
 
     fn update_template(&mut self, app: &mut App) {
-        match app.update_template() {
-            Ok(Some(name)) => {
-                self.message = Some(format!("Updated template \u{201c}{name}\u{201d}"));
-                let selected = self.selected_template().map(Template::key);
-                let extra: Vec<Template> = self
-                    .templates
-                    .iter()
-                    .filter(|t| !in_dir(t, &self.templates_dir))
-                    .cloned()
-                    .collect();
-                self.templates = app.list_templates();
-                self.templates.extend(extra);
-                self.template = selected.and_then(|key| find_template(&self.templates, &key));
-                self.offer = None;
-                self.row = Row::Start;
-            }
-            Ok(None) => {
-                self.offer = None;
-                self.row = Row::Start;
-            }
-            Err(_) => self.message = Some("Couldn't save the template".to_string()),
+        let name = app.pending_template_update().map(|t| t.name.clone());
+        if dispatch(Action::UpdateTemplate, app).is_err() {
+            self.message = Some("Couldn't save the template".to_string());
+            return;
         }
+        if let Some(name) = name {
+            self.message = Some(format!("Updated template \u{201c}{name}\u{201d}"));
+            let selected = self.selected_template().map(Template::key);
+            let extra: Vec<Template> = self
+                .templates
+                .iter()
+                .filter(|t| !in_dir(t, &self.templates_dir))
+                .cloned()
+                .collect();
+            self.templates = app.list_templates();
+            self.templates.extend(extra);
+            self.template = selected.and_then(|key| find_template(&self.templates, &key));
+        }
+        self.offer = None;
+        self.row = Row::Start;
     }
 
     /// What the chosen template arms on `device`, and a warning if it
@@ -1017,7 +1019,7 @@ fn device_label(device: &DeviceInfo) -> String {
 /// The sessions in the sessions folder, newest first, or why they
 /// couldn't be read.
 fn past_sessions(app: &App) -> (Vec<SessionEntry>, Option<String>) {
-    match session::list(&app.settings) {
+    match session::list(app.settings()) {
         Ok(sessions) => (sessions.iter().map(SessionEntry::from).collect(), None),
         Err(_) => (
             Vec::new(),
