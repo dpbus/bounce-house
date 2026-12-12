@@ -158,7 +158,7 @@ impl App {
         input.chain(output)
     }
 
-    pub fn tick(&mut self) {
+    pub(crate) fn tick(&mut self) {
         match &mut self.stage {
             Stage::Home => self.bouncer.deliver(None),
             Stage::Deck(deck) => {

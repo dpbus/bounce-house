@@ -184,7 +184,7 @@ most the last second of audio and nothing you've marked or named.
 
 ## How it works
 
-A Cargo workspace: the engine is a library, and the TUI is one client of it.
+A Cargo workspace: the core is a library, and the TUI is one client of it.
 
 ```
 crates/tui/src/

@@ -27,6 +27,7 @@ use crossterm::{
 use ratatui::prelude::*;
 
 use bounce_core::app::App;
+use bounce_core::app_engine::AppEngine;
 use bounce_core::last_used::LastUsed;
 use bounce_core::settings::{self, Settings};
 use bounce_core::template::Template;
@@ -52,29 +53,33 @@ fn bootstrap(
     template: Option<Template>,
 ) -> io::Result<()> {
     let last_used = LastUsed::load(&settings::state_path());
-    let mut app = App::new(settings, last_used);
+    let engine = AppEngine::start(App::new(settings, last_used));
     let mut view = View::new(template);
-    main_loop(terminal, &mut app, &mut view)
+    main_loop(terminal, &engine, &mut view)
 }
 
 fn main_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    app: &mut App,
+    engine: &AppEngine,
     view: &mut View,
 ) -> io::Result<()> {
     loop {
-        view.follow_stage(app);
-        view.tick();
-        app.tick();
-        if let Some(fault) = app.drain_device_faults().last() {
-            view.flash_device_fault(fault);
+        {
+            let app = engine.lock();
+            view.follow_stage(&app);
+            view.tick();
+            if let Some(fault) = app.drain_device_faults().last() {
+                view.flash_device_fault(fault);
+            }
+            terminal.draw(|frame| view.draw(frame, &app))?;
         }
-
-        terminal.draw(|frame| view.draw(frame, app))?;
 
         if event::poll(Duration::from_millis(16))?
             && let Event::Key(key) = event::read()?
-            && matches!(view.handle_key(key, app), input::Outcome::Quit)
+            && matches!(
+                view.handle_key(key, &mut engine.lock()),
+                input::Outcome::Quit
+            )
         {
             break;
         }

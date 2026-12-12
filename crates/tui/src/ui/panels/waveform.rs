@@ -333,7 +333,7 @@ impl ReviewLayout {
     }
 }
 
-/// Maps engine-absolute samples onto canvas columns. Leftmost is snapped
+/// Maps input-clock samples onto canvas columns. Leftmost is snapped
 /// to a bucket grid so historical buckets stay aligned across frames; the
 /// rightmost bucket contains `current_sample`, so live observations land
 /// there immediately. The whole grid jump-shifts one column when
