@@ -101,6 +101,10 @@ final class EngineModel {
         activity = nil
     }
 
+    func cycleWaveformWindow() {
+        perform { try engine?.cycleWaveformWindow() }
+    }
+
     func markTake(_ name: String) {
         perform { try engine?.markTake(name: name) }
     }

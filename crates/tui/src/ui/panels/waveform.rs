@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::ops::Range;
 
 use ratatui::prelude::*;
@@ -7,7 +6,7 @@ use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
 use bounce_core::app::App;
-use bounce_core::level_history::LevelSample;
+use bounce_core::live_waveform::{Amp, MarkerColumn};
 use bounce_core::mode::Mode;
 use bounce_core::peak_map::{PeakMap, ScanStatus};
 use bounce_core::player::Player;
@@ -17,16 +16,6 @@ use crate::ui::widgets::{
     BAND_GREEN, BAND_GREEN_DIM, BAND_RED, BAND_RED_DIM, BAND_YELLOW, BAND_YELLOW_DIM,
     band_thresholds, dim_status, hmmss, key_hint, linear_to_db_fraction, take_color,
 };
-
-/// One canvas column's loudness, and whether it was recorded audio.
-type Amp = Option<(f32, bool)>;
-/// Where a marker lands on the canvas, and the color of the take it
-/// bounds, if any.
-#[derive(Clone, Copy)]
-struct MarkerColumn {
-    col: usize,
-    color: Option<u8>,
-}
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     match app.deck().map(|d| &d.mode) {
@@ -54,29 +43,11 @@ fn draw_live(frame: &mut Frame, area: Rect, app: &App, recorder: &Recorder) {
         return;
     };
 
-    let layout = WaveformLayout::new(
-        recorder.level_history.window_secs(),
-        rows.canvas_cols(),
-        recorder.input_device.sample_rate().0 as u64,
-        recorder.input_device.sample_position(),
-    );
-    let amps = waveform_amps(recorder.level_history.samples(), &layout);
-    let Some(session) = app.session() else {
+    let Some(wave) = app.live_waveform(rows.canvas_cols()) else {
         return;
     };
-    let markers: Vec<MarkerColumn> = session
-        .timeline()
-        .markers()
-        .iter()
-        .filter_map(|m| {
-            let abs = app.relative_to_absolute(m.sample)?;
-            let col = layout.sample_to_column(abs)?;
-            let color = session.timeline().marker_color_index(m.sample);
-            Some(MarkerColumn { col, color })
-        })
-        .collect();
-    draw_amps(frame, rows.canvas, amps);
-    draw_markers(frame, &rows, &markers);
+    draw_amps(frame, rows.canvas, wave.amps);
+    draw_markers(frame, &rows, &wave.markers);
 }
 
 /// The whole finished recording squeezed into the panel, start to end.
@@ -333,136 +304,9 @@ impl ReviewLayout {
     }
 }
 
-/// Maps input-clock samples onto canvas columns. Leftmost is snapped
-/// to a bucket grid so historical buckets stay aligned across frames; the
-/// rightmost bucket contains `current_sample`, so live observations land
-/// there immediately. The whole grid jump-shifts one column when
-/// `current_sample` crosses to the next bucket boundary.
-struct WaveformLayout {
-    cols: usize,
-    /// Signed because in the early phase the visible window's left edge
-    /// is "before recording started" — a region with no audio data.
-    leftmost_sample: i64,
-    samples_per_col: u64,
-}
-
-impl WaveformLayout {
-    fn new(window_secs: u64, cols: usize, sample_rate: u64, current_sample: u64) -> Self {
-        let visible_samples = window_secs.saturating_mul(sample_rate);
-        let samples_per_col = (visible_samples / cols as u64).max(1);
-        let current_bucket_start = (current_sample / samples_per_col) * samples_per_col;
-        let leftmost_sample =
-            current_bucket_start as i64 - (samples_per_col * (cols as u64 - 1)) as i64;
-        Self {
-            cols,
-            leftmost_sample,
-            samples_per_col,
-        }
-    }
-
-    fn sample_to_column(&self, sample: u64) -> Option<usize> {
-        let sample = sample as i64;
-        if sample < self.leftmost_sample {
-            return None;
-        }
-        let col = ((sample - self.leftmost_sample) as u64 / self.samples_per_col) as usize;
-        // The right edge sample (= current_sample) computes to col == cols
-        // due to integer division; clamp so the latest tick lands in the
-        // rightmost column rather than getting skipped.
-        Some(col.min(self.cols - 1))
-    }
-}
-
-/// `(amp, was_recording)` per pixel column. Empty buckets between filled
-/// ones forward-fill from the previous value: each entry represents the
-/// span from its capture moment to the next entry's, so missing buckets
-/// inherit continuity rather than rendering as gaps.
-fn waveform_amps(history: &VecDeque<LevelSample>, layout: &WaveformLayout) -> Vec<Amp> {
-    let mut buckets: Vec<Amp> = vec![None; layout.cols];
-    let mut last_off_left: Amp = None;
-
-    for entry in history {
-        match layout.sample_to_column(entry.sample) {
-            Some(col) => {
-                let (amp, recorded) = buckets[col].unwrap_or((0.0, false));
-                buckets[col] = Some((amp.max(entry.peak), recorded || entry.recorded));
-            }
-            None if (entry.sample as i64) < layout.leftmost_sample => {
-                last_off_left = Some((entry.peak, entry.recorded));
-            }
-            None => {}
-        }
-    }
-
-    // Stop the fill at the rightmost in-window entry so we don't leak
-    // the last observation across columns that represent the "future"
-    // beyond what's been captured yet.
-    let Some(last_filled) = buckets.iter().rposition(|b| b.is_some()) else {
-        return buckets;
-    };
-    let mut prev = last_off_left;
-    for bucket in &mut buckets[..=last_filled] {
-        match bucket {
-            Some(v) => prev = Some(*v),
-            None => *bucket = prev,
-        }
-    }
-    buckets
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn layout_at(window_secs: u64, cols: usize, current_sample: u64) -> WaveformLayout {
-        WaveformLayout::new(window_secs, cols, 48_000, current_sample)
-    }
-
-    #[test]
-    fn current_sample_lands_in_rightmost_column() {
-        let layout = layout_at(10, 100, 480_000); // exactly 10s in
-        assert_eq!(layout.sample_to_column(480_000), Some(99));
-    }
-
-    #[test]
-    fn samples_before_window_return_none() {
-        let layout = layout_at(10, 100, 1_000_000);
-        // Anything before the leftmost is off-screen.
-        assert_eq!(layout.sample_to_column(0), None);
-    }
-
-    #[test]
-    fn leftmost_sample_is_one_window_back_from_current_bucket() {
-        let layout = layout_at(10, 100, 480_000);
-        // 10s × 48000 = 480_000 visible samples; samples_per_col = 4_800.
-        // Current bucket starts at 480_000 (already aligned), leftmost at
-        // 480_000 - 4_800 * 99 = 480_000 - 475_200 = 4_800.
-        assert_eq!(layout.leftmost_sample, 4_800);
-        assert_eq!(layout.samples_per_col, 4_800);
-    }
-
-    #[test]
-    fn early_recording_has_negative_leftmost_sample() {
-        // Only 5 samples in but 10s window → most of the window is "before
-        // recording started." leftmost_sample should be negative.
-        let layout = layout_at(10, 100, 5);
-        assert!(layout.leftmost_sample < 0);
-    }
-
-    #[test]
-    fn sample_to_column_distributes_across_columns() {
-        let layout = layout_at(10, 100, 480_000);
-        // Sample 240_000 (5s in, midpoint of window) → roughly col 50.
-        let col = layout.sample_to_column(240_000).unwrap();
-        assert!((49..=51).contains(&col), "expected ~50, got {col}");
-    }
-
-    #[test]
-    fn sample_at_leftmost_lands_in_column_zero() {
-        let layout = layout_at(10, 100, 480_000);
-        let leftmost = layout.leftmost_sample as u64;
-        assert_eq!(layout.sample_to_column(leftmost), Some(0));
-    }
 
     #[test]
     fn review_layout_spreads_the_recording_across_all_columns() {
@@ -502,14 +346,5 @@ mod tests {
         );
         let done = review_title(ScanStatus::Done, 3725, half_done, 100);
         assert_eq!(done, " Whole recording — 1:02:05 ");
-    }
-
-    #[test]
-    fn samples_per_col_floors_at_one() {
-        // Tiny window relative to many cols — samples_per_col would be 0
-        // without the .max(1) guard. The math should still produce a
-        // valid layout instead of dividing by zero.
-        let layout = WaveformLayout::new(1, 100_000, 48_000, 0);
-        assert_eq!(layout.samples_per_col, 1);
     }
 }

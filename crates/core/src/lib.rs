@@ -10,6 +10,7 @@ pub mod disk_space;
 pub mod dispatch;
 pub mod last_used;
 pub mod level_history;
+pub mod live_waveform;
 mod meters;
 pub mod mode;
 pub mod paths;

@@ -68,6 +68,7 @@ struct SessionView: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 16) {
             header
+            waveform
             meters
             controls
             takes
@@ -98,6 +99,25 @@ struct SessionView: View {
             }
             Text(clock(snapshot.recordedSecs))
                 .font(.system(.title, design: .monospaced))
+        }
+    }
+
+    @ViewBuilder
+    private var waveform: some View {
+        if let engine = model.engine, let window = snapshot.waveformWindowSecs {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Waveform").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button(windowLabel(window)) { model.cycleWaveformWindow() }
+                        .buttonStyle(.borderless)
+                        .monospacedDigit()
+                        .help("Show a longer or shorter stretch")
+                        .accessibilityLabel("Waveform window: \(windowLabel(window))")
+                }
+                LiveWaveform(engine: engine)
+                    .frame(height: 90)
+            }
         }
     }
 
@@ -137,6 +157,7 @@ struct SessionView: View {
     private var takes: some View {
         List(snapshot.takes, id: \.startSecs) { take in
             HStack {
+                Circle().fill(takeColor(take.color)).frame(width: 8, height: 8)
                 Text(take.name)
                 Spacer()
                 Text("\(clock(take.startSecs)) – \(clock(take.endSecs))")

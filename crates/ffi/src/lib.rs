@@ -143,6 +143,29 @@ pub struct Meter {
     pub peak_hold: f32,
 }
 
+/// The live input's recent history, scrolling, sized for one view.
+#[derive(uniffi::Record)]
+pub struct Waveform {
+    pub window_secs: u64,
+    /// Left to right; `None` where there's no audio yet.
+    pub columns: Vec<Option<WaveColumn>>,
+    pub markers: Vec<WaveMarker>,
+}
+
+#[derive(uniffi::Record)]
+pub struct WaveColumn {
+    /// Linear peak, as a `Meter`'s level.
+    pub level: f32,
+    pub recorded: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct WaveMarker {
+    pub column: u32,
+    /// The color of the take it bounds, as `TakeRow::color`.
+    pub take_color: Option<u8>,
+}
+
 #[derive(uniffi::Enum)]
 pub enum Bounce {
     Pending,
@@ -157,6 +180,8 @@ pub struct TakeRow {
     pub start_secs: u64,
     pub end_secs: u64,
     pub bounce: Bounce,
+    /// Which take color it's drawn in, matching `WaveMarker::take_color`.
+    pub color: u8,
 }
 
 /// The state that changes now and then, for views to observe. Levels
@@ -172,6 +197,8 @@ pub struct Snapshot {
     pub channels: Vec<Channel>,
     pub takes: Vec<TakeRow>,
     pub bounces_in_flight: u32,
+    /// How far back the live waveform reaches, while there is one.
+    pub waveform_window_secs: Option<u64>,
 }
 
 #[derive(uniffi::Object)]
@@ -274,6 +301,7 @@ impl AppEngine {
                         start_secs: timeline.secs_at(t.start_sample),
                         end_secs: timeline.secs_at(t.end_sample),
                         bounce: t.bounce_status.into(),
+                        color: t.color_index,
                     })
                     .collect()
             })
@@ -286,6 +314,7 @@ impl AppEngine {
             channels,
             takes,
             bounces_in_flight: app.bounces_in_flight() as u32,
+            waveform_window_secs: app.recorder().map(|r| r.level_history.window_secs()),
         }
     }
 
@@ -310,6 +339,33 @@ impl AppEngine {
                 }
             })
             .collect()
+    }
+
+    /// The live waveform `columns` wide, or nothing outside a live
+    /// session. Cheap enough to call every frame.
+    pub fn live_waveform(&self, columns: u32) -> Option<Waveform> {
+        let app = self.engine.lock();
+        let wave = app.live_waveform(columns as usize)?;
+        Some(Waveform {
+            window_secs: wave.window_secs,
+            columns: wave
+                .amps
+                .into_iter()
+                .map(|amp| amp.map(|(level, recorded)| WaveColumn { level, recorded }))
+                .collect(),
+            markers: wave
+                .markers
+                .into_iter()
+                .map(|m| WaveMarker {
+                    column: m.col as u32,
+                    take_color: m.color,
+                })
+                .collect(),
+        })
+    }
+
+    pub fn cycle_waveform_window(&self) -> Result<(), EngineError> {
+        self.send(Action::CycleWaveformWindow)
     }
 
     /// Trouble the devices have reported since last asked, once each.
