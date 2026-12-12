@@ -2,10 +2,11 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
-use crate::dispatch::{Action, dispatch};
-use crate::recorder::Recorder;
-use crate::template;
+use bounce_core::app::App;
+use bounce_core::dispatch::{Action, dispatch};
+use bounce_core::recorder::Recorder;
+use bounce_core::template;
+
 use crate::ui::ModalOutcome;
 use crate::ui::text_input::TextInput;
 use crate::ui::view::View;

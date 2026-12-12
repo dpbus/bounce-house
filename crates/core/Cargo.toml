@@ -1,0 +1,21 @@
+[package]
+name = "bounce-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+cpal = { version = "0.17.3", features = ["custom"] }
+ebur128 = "0.1.10"
+hound = "3.5"
+libc = "0.2"
+mp3lame-encoder = "0.2"
+rand = "0.8"
+rtrb = "0.3"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"

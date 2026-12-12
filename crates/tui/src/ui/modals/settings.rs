@@ -4,11 +4,12 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
-use crate::disk_space;
-use crate::paths::{self, Completion, tilde};
-use crate::session;
-use crate::settings::Settings;
+use bounce_core::app::App;
+use bounce_core::disk_space;
+use bounce_core::paths::{self, Completion, tilde};
+use bounce_core::session;
+use bounce_core::settings::Settings;
+
 use crate::ui::ModalOutcome;
 use crate::ui::text_input::TextInput;
 use crate::ui::widgets::{input_with_cursor, key_hint, modal, truncate_with_ellipsis};

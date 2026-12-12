@@ -26,10 +26,11 @@ use crossterm::{
 };
 use ratatui::prelude::*;
 
-use crate::app::App;
-use crate::last_used::LastUsed;
-use crate::settings::{self, Settings};
-use crate::template::Template;
+use bounce_core::app::App;
+use bounce_core::last_used::LastUsed;
+use bounce_core::settings::{self, Settings};
+use bounce_core::template::Template;
+
 use crate::ui::view::View;
 
 pub fn run(settings: Settings, template: Option<Template>) -> io::Result<()> {

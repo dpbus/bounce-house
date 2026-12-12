@@ -4,9 +4,10 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
 
-use crate::app::App;
-use crate::channel::Channel;
-use crate::dispatch::{Action, fire};
+use bounce_core::app::App;
+use bounce_core::channel::Channel;
+use bounce_core::dispatch::{Action, fire};
+
 use crate::ui::ModalOutcome;
 use crate::ui::text_input::TextInput;
 use crate::ui::view::View;

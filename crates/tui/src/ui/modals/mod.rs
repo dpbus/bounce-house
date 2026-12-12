@@ -9,7 +9,8 @@ mod takes;
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
 
-use crate::app::App;
+use bounce_core::app::App;
+
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
 

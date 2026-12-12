@@ -4,7 +4,8 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
+use bounce_core::app::App;
+
 use crate::ui::ModalOutcome;
 use crate::ui::keymap::{BINDINGS, Binding, HELP_GROUPS};
 use crate::ui::view::View;

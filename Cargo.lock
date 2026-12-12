@@ -141,26 +141,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "bounce-house"
+name = "bounce-core"
 version = "0.1.0"
 dependencies = [
- "cargo-husky",
  "chrono",
- "clap",
  "cpal",
- "crossterm 0.29.0",
  "ebur128",
  "hound",
  "libc",
  "mp3lame-encoder",
- "palette",
  "rand",
- "ratatui",
  "rtrb",
  "serde",
  "tempfile",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "bounce-house"
+version = "0.1.0"
+dependencies = [
+ "bounce-core",
+ "cargo-husky",
+ "chrono",
+ "clap",
+ "crossterm 0.29.0",
+ "palette",
+ "rand",
+ "ratatui",
 ]
 
 [[package]]

@@ -1,8 +1,9 @@
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
-use crate::mode::TransportMode;
+use bounce_core::app::App;
+use bounce_core::mode::TransportMode;
+
 use crate::ui::keymap;
 use crate::ui::view::View;
 use crate::ui::widgets::{key_hint, key_hint_when};

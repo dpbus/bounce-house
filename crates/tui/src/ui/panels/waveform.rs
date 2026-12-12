@@ -6,12 +6,13 @@ use ratatui::symbols::Marker;
 use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
 use ratatui::widgets::{Block, Borders, Paragraph};
 
-use crate::app::App;
-use crate::level_history::LevelSample;
-use crate::mode::Mode;
-use crate::peak_map::{PeakMap, ScanStatus};
-use crate::player::Player;
-use crate::recorder::Recorder;
+use bounce_core::app::App;
+use bounce_core::level_history::LevelSample;
+use bounce_core::mode::Mode;
+use bounce_core::peak_map::{PeakMap, ScanStatus};
+use bounce_core::player::Player;
+use bounce_core::recorder::Recorder;
+
 use crate::ui::widgets::{
     BAND_GREEN, BAND_GREEN_DIM, BAND_RED, BAND_RED_DIM, BAND_YELLOW, BAND_YELLOW_DIM,
     band_thresholds, dim_status, hmmss, key_hint, linear_to_db_fraction, take_color,
@@ -488,7 +489,8 @@ mod tests {
 
     #[test]
     fn review_title_shows_progress_only_while_scanning() {
-        let mut builder = crate::peak_map::PeakMapBuilder::new(crate::units::SampleRate(100));
+        let mut builder =
+            bounce_core::peak_map::PeakMapBuilder::new(bounce_core::units::SampleRate(100));
         for _ in 0..50 {
             builder.push(0.5);
         }

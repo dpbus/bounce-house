@@ -5,10 +5,11 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
-use crate::app::App;
-use crate::dispatch::{Action, fire};
-use crate::playback::Playback;
-use crate::timeline::{MergeDirection, MergePlan, SegmentId, Take, Timeline};
+use bounce_core::app::App;
+use bounce_core::dispatch::{Action, fire};
+use bounce_core::playback::Playback;
+use bounce_core::timeline::{MergeDirection, MergePlan, SegmentId, Take, Timeline};
+
 use crate::ui::ModalOutcome;
 use crate::ui::input::send;
 use crate::ui::text_input::TextInput;
@@ -611,7 +612,7 @@ fn merged_line(plan: &MergePlan, timeline: &Timeline) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::units::SampleRate;
+    use bounce_core::units::SampleRate;
 
     /// Four segments; the second and fourth are named.
     fn timeline() -> Timeline {

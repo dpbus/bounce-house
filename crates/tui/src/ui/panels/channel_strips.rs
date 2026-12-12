@@ -3,9 +3,10 @@ use std::cell::Cell;
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 
-use crate::app::App;
-use crate::channel::Channel;
-use crate::track::Track;
+use bounce_core::app::App;
+use bounce_core::channel::Channel;
+use bounce_core::track::Track;
+
 use crate::ui::widgets::{key_hint, vertical_meter};
 
 const STRIP_WIDTH: u16 = 14;

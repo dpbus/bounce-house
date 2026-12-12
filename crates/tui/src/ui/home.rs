@@ -6,14 +6,15 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Padding, Paragraph};
 
-use crate::app::App;
-use crate::audio::DeviceInfo;
-use crate::channel::Channel;
-use crate::disk_space;
-use crate::dispatch::{Action, dispatch};
-use crate::paths::tilde;
-use crate::session;
-use crate::template::Template;
+use bounce_core::app::App;
+use bounce_core::audio::DeviceInfo;
+use bounce_core::channel::Channel;
+use bounce_core::disk_space;
+use bounce_core::dispatch::{Action, dispatch};
+use bounce_core::paths::tilde;
+use bounce_core::session;
+use bounce_core::template::Template;
+
 use crate::ui::ModalOutcome;
 use crate::ui::footer::quit_prompt;
 use crate::ui::input::Outcome;

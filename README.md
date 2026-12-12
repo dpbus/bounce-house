@@ -184,9 +184,14 @@ most the last second of audio and nothing you've marked or named.
 
 ## How it works
 
+A Cargo workspace: the engine is a library, and the TUI is one client of it.
+
 ```
-src/
+crates/tui/src/
 ├── main.rs             entry, CLI parsing
+└── ui/                 ratatui: home screen, panels, modals, keymap
+
+crates/core/src/
 ├── app.rs              App: settings, the bouncer, and the home screen or open session
 ├── mode.rs             live (Recorder) vs review (Player), and the transport state
 ├── dispatch.rs         actions the UI sends to the app
@@ -207,7 +212,6 @@ src/
 ├── meters.rs           channel meters with peak hold
 ├── disk_space.rs       free space and recording time left
 ├── audio/              cpal input and output, disk writer, track reader, fake devices
-├── ui/                 ratatui: home screen, panels, modals, keymap
 └── ...                 small helpers (paths, settings, units, last_used)
 ```
 

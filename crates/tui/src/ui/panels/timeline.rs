@@ -3,9 +3,10 @@ use std::collections::HashMap;
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
-use crate::mode::TransportMode;
-use crate::timeline::{Take, Timeline};
+use bounce_core::app::App;
+use bounce_core::mode::TransportMode;
+use bounce_core::timeline::{Take, Timeline};
+
 use crate::ui::view::View;
 use crate::ui::widgets::{
     bounce_status_span, dim_status, hmmss, panel, take_color, truncate_with_ellipsis,

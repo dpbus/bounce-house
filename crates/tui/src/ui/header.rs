@@ -1,7 +1,8 @@
 use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
-use crate::app::App;
+use bounce_core::app::App;
+
 use crate::ui::view::View;
 use crate::ui::widgets::{session_label, truncate_with_ellipsis};
 

@@ -5,9 +5,10 @@ use palette::{FromColor, Oklch, Srgb};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
-use crate::channel::Channel;
-use crate::session::Session;
-use crate::timeline::BounceStatus;
+use bounce_core::channel::Channel;
+use bounce_core::session::Session;
+use bounce_core::timeline::BounceStatus;
+
 use crate::ui::text_input::TextInput;
 
 const MIN_DB: f32 = -45.0;

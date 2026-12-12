@@ -2,9 +2,10 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
-use crate::app::App;
-use crate::dispatch::{Action, fire};
-use crate::template::Template;
+use bounce_core::app::App;
+use bounce_core::dispatch::{Action, fire};
+use bounce_core::template::Template;
+
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
 use crate::ui::widgets::{

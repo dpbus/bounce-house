@@ -1,7 +1,8 @@
 use crossterm::event::KeyEvent;
 
-use crate::app::{App, AppError};
-use crate::dispatch::{Action, dispatch};
+use bounce_core::app::{App, AppError};
+use bounce_core::dispatch::{Action, dispatch};
+
 use crate::ui::keymap::{KeyAction, action_for};
 use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
@@ -138,8 +139,8 @@ mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
-    use crate::availability::Kind;
-    use crate::mode::TransportMode;
+    use bounce_core::availability::Kind;
+    use bounce_core::mode::TransportMode;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)

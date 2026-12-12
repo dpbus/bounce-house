@@ -1,38 +1,12 @@
-mod app;
-mod audio;
-mod availability;
-mod bounce;
-mod bouncer;
-mod capture;
-mod channel;
-mod disk_space;
-mod dispatch;
-mod last_used;
-mod level_history;
-mod meters;
-mod mode;
-mod paths;
-mod peak_map;
-mod playback;
-mod player;
-mod recorder;
-mod scene;
-mod session;
-mod session_files;
-mod settings;
-mod template;
-mod timeline;
-mod track;
 mod ui;
-mod units;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-use crate::settings::Settings;
-use crate::template::Template;
+use bounce_core::settings::Settings;
+use bounce_core::template::{self, Template};
 
 #[derive(Parser)]
 #[command(version, about = "Multitrack capture TUI", long_about = None)]
@@ -64,7 +38,7 @@ fn load_template_from_arg(arg: &str, settings: &Settings) -> Option<Template> {
 
 fn template_path_from_arg(arg: &str, templates_dir: &Path) -> PathBuf {
     if arg.starts_with("~/") || arg.contains('/') {
-        return crate::paths::expand_home_dir(arg);
+        return bounce_core::paths::expand_home_dir(arg);
     }
     template::path_for_name(templates_dir, arg)
 }

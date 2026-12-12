@@ -1,8 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::availability::Kind;
-use crate::mode::TransportMode;
-use crate::player::Seek;
+use bounce_core::availability::Kind;
+use bounce_core::mode::TransportMode;
+use bounce_core::player::Seek;
 
 /// What a key asks for. The key handler carries it out once
 /// `App::check` allows its `Kind`.

@@ -3,12 +3,13 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{Block, Borders, Padding};
 
-use crate::app::App;
-use crate::audio::DeviceFault;
-use crate::availability::Unavailable;
-use crate::dispatch::{Action, fire};
-use crate::mode::TransportMode;
-use crate::template::Template;
+use bounce_core::app::App;
+use bounce_core::audio::DeviceFault;
+use bounce_core::availability::Unavailable;
+use bounce_core::dispatch::{Action, fire};
+use bounce_core::mode::TransportMode;
+use bounce_core::template::Template;
+
 use crate::ui::ChannelStrips;
 use crate::ui::ModalOutcome;
 use crate::ui::footer;

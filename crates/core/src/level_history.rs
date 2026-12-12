@@ -20,7 +20,7 @@ pub struct LevelHistory {
 }
 
 impl LevelHistory {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         LevelHistory {
             samples: VecDeque::with_capacity(LEVEL_HISTORY_CAPACITY_HINT),
             window_secs: WAVEFORM_WINDOWS_SECS[0],

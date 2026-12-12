@@ -8,11 +8,12 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
-use crate::app::{App, AppError};
-use crate::availability::Unavailable;
-use crate::dispatch::{Action, dispatch};
-use crate::session::{self, Session};
-use crate::timeline::BounceStatus;
+use bounce_core::app::{App, AppError};
+use bounce_core::availability::Unavailable;
+use bounce_core::dispatch::{Action, dispatch};
+use bounce_core::session::{self, Session};
+use bounce_core::timeline::BounceStatus;
+
 use crate::ui::ModalOutcome;
 use crate::ui::view::View;
 use crate::ui::widgets::{
