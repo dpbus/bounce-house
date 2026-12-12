@@ -191,6 +191,9 @@ crates/tui/src/
 ├── main.rs             entry, CLI parsing
 └── ui/                 ratatui: home screen, panels, modals, keymap
 
+crates/ffi/src/
+└── lib.rs              the engine for the Mac app, via UniFFI (scripts/build-engine.sh)
+
 crates/core/src/
 ├── app.rs              App: settings, the bouncer, and the home screen or open session
 ├── mode.rs             live (Recorder) vs review (Player), and the transport state

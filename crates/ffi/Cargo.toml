@@ -1,0 +1,17 @@
+[package]
+name = "bounce-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "bounce_ffi"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+bounce-core = { path = "../core" }
+uniffi = { version = "0.33", features = ["cli"] }
