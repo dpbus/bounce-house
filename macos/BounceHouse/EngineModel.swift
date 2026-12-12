@@ -56,9 +56,16 @@ final class EngineModel {
             message = "Bounce House can't hear your inputs without microphone access. Turn it on in System Settings › Privacy & Security › Microphone."
             return
         }
-        if !perform({ try engine.startSession(input: input) }) {
+        do {
+            try engine.startSession(input: input)
+            message = nil
+        } catch let EngineError.InputUnavailable(why) {
+            message = "Couldn't open \(input): \(why)."
             refreshInputs()
+        } catch {
+            message = describe(error)
         }
+        refresh()
     }
 
     func toggleArmed(_ channel: UInt16) {
@@ -105,11 +112,4 @@ final class EngineModel {
         return true
         #endif
     }
-}
-
-private func describe(_ error: Error) -> String {
-    if case let EngineError.Refused(message) = error {
-        return message
-    }
-    return error.localizedDescription
 }

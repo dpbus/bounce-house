@@ -2,6 +2,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::Paragraph;
 
 use bounce_core::app::App;
+use bounce_core::availability::Unavailable;
 
 use crate::ui::view::View;
 use crate::ui::widgets::{session_label, truncate_with_ellipsis};
@@ -74,7 +75,7 @@ fn flash_line(view: &View) -> Option<Line<'static>> {
     }
     if let Some(why) = view.recent_refusal() {
         return Some(Line::styled(
-            format!(" {why} "),
+            format!(" {} ", refusal_hint(why)),
             Style::default().fg(Color::Yellow),
         ));
     }
@@ -96,4 +97,35 @@ fn flash_text(verb: &str, name: &str) -> Line<'static> {
             Style::default().fg(Color::Green),
         ),
     ])
+}
+
+/// The refusal, with the key that gets past it where there is one.
+fn refusal_hint(why: Unavailable) -> String {
+    let key = match why {
+        Unavailable::Paused => "P to resume",
+        Unavailable::AlreadyRecorded => "^N for a new session",
+        Unavailable::NothingArmed => "C to arm",
+        Unavailable::NoSegments => "Space to mark",
+        Unavailable::NotOnMarker => "↑↓ to skip to one",
+        _ => return why.to_string(),
+    };
+    format!("{why}: {key}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusal_hint_adds_the_key_that_gets_past_it() {
+        assert_eq!(
+            refusal_hint(Unavailable::AlreadyRecorded),
+            "already recorded: ^N for a new session"
+        );
+    }
+
+    #[test]
+    fn refusal_hint_leaves_refusals_without_a_key_alone() {
+        assert_eq!(refusal_hint(Unavailable::NoSession), "no session open");
+    }
 }

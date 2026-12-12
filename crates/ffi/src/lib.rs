@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bounce_core::app::{App, AppError};
 use bounce_core::app_engine::AppEngine as CoreEngine;
 use bounce_core::audio::DeviceInfo;
+use bounce_core::availability::Unavailable;
 use bounce_core::dispatch::{Action, dispatch};
 use bounce_core::last_used::LastUsed;
 use bounce_core::mode::TransportMode;
@@ -17,30 +18,96 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, uniffi::Error)]
 pub enum EngineError {
-    /// Not possible right now, or it failed; `message` says why.
-    Refused { message: String },
+    /// Not possible right now. Clients word `reason` their own way.
+    Refused {
+        reason: Refusal,
+    },
+    /// The input couldn't be opened; `message` says why, as "it ...".
+    InputUnavailable {
+        message: String,
+    },
+    SessionUnreadable {
+        message: String,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+/// Why something can't happen right now.
+#[derive(Debug, uniffi::Enum)]
+pub enum Refusal {
+    NotWhileRecording,
+    NotWhilePlaying,
+    NotRecording,
+    Paused,
+    NotPaused,
+    AlreadyRecorded,
+    NothingArmed,
+    NoSegments,
+    NoMarkerToRemove,
+    NotOnMarker,
+    InsideTake,
+    TakeBoundary,
+    NothingRecorded,
+    NoOutputDevice,
+    OutputRateUnsupported { rate: u32 },
+    NoSession,
 }
 
 impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EngineError::Refused { message } => f.write_str(message),
+            EngineError::Refused { reason } => write!(f, "{reason:?}"),
+            EngineError::InputUnavailable { message }
+            | EngineError::SessionUnreadable { message }
+            | EngineError::Failed { message } => f.write_str(message),
         }
     }
 }
 
 impl From<AppError> for EngineError {
     fn from(err: AppError) -> Self {
-        EngineError::Refused {
-            message: err.to_string(),
+        match err {
+            AppError::Unavailable(why) => EngineError::Refused { reason: why.into() },
+            AppError::InputUnavailable(err) => EngineError::InputUnavailable {
+                message: err.to_string(),
+            },
+            AppError::SessionUnreadable(err) => EngineError::SessionUnreadable {
+                message: err.to_string(),
+            },
+            AppError::Io(err) => err.into(),
         }
     }
 }
 
 impl From<std::io::Error> for EngineError {
     fn from(err: std::io::Error) -> Self {
-        EngineError::Refused {
+        EngineError::Failed {
             message: err.to_string(),
+        }
+    }
+}
+
+impl From<Unavailable> for Refusal {
+    fn from(why: Unavailable) -> Self {
+        match why {
+            Unavailable::NotWhileRecording => Refusal::NotWhileRecording,
+            Unavailable::NotWhilePlaying => Refusal::NotWhilePlaying,
+            Unavailable::NotRecording => Refusal::NotRecording,
+            Unavailable::Paused => Refusal::Paused,
+            Unavailable::NotPaused => Refusal::NotPaused,
+            Unavailable::AlreadyRecorded => Refusal::AlreadyRecorded,
+            Unavailable::NothingArmed => Refusal::NothingArmed,
+            Unavailable::NoSegments => Refusal::NoSegments,
+            Unavailable::NoMarkerToRemove => Refusal::NoMarkerToRemove,
+            Unavailable::NotOnMarker => Refusal::NotOnMarker,
+            Unavailable::InsideTake => Refusal::InsideTake,
+            Unavailable::TakeBoundary => Refusal::TakeBoundary,
+            Unavailable::NothingRecorded => Refusal::NothingRecorded,
+            Unavailable::NoOutputDevice => Refusal::NoOutputDevice,
+            Unavailable::OutputRateUnsupported { rate } => Refusal::OutputRateUnsupported { rate },
+            Unavailable::NoSession => Refusal::NoSession,
         }
     }
 }
@@ -140,8 +207,8 @@ impl AppEngine {
         let device = DeviceInfo::list()
             .into_iter()
             .find(|d| d.name() == input)
-            .ok_or_else(|| EngineError::Refused {
-                message: format!("{input} isn't connected"),
+            .ok_or_else(|| EngineError::InputUnavailable {
+                message: "it isn't connected".into(),
             })?;
         self.send(Action::StartSession {
             input: device,
