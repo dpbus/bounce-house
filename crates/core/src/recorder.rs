@@ -2,7 +2,6 @@ use chrono::{DateTime, Local};
 
 use crate::audio::{DeviceFault, DeviceInfo, InputDevice, InputError, LevelObservation};
 use crate::capture::{Capture, Recorded};
-use crate::channel::Channel;
 use crate::level_history::LevelHistory;
 use crate::meters::Meters;
 use crate::scene::Scene;
@@ -67,17 +66,12 @@ impl Recorder {
         self.input_device.faults().drain()
     }
 
-    pub fn cycle_waveform_window(&mut self) {
-        self.level_history.cycle_window();
-    }
-
     pub fn tick(&mut self) {
         let recorded = self.capture.as_ref().is_some_and(|c| !c.is_paused());
         while let Ok(obs) = self.levels_consumer.pop() {
             self.meters.observe(&obs);
-            let combined = combined_armed_peak(&obs.channel_peaks, self.scene.channels());
             self.level_history
-                .push(obs.sample, combined, recorded, &obs.channel_peaks);
+                .push(obs.sample, recorded, &obs.channel_peaks);
         }
         self.meters.decay();
         self.level_history.evict_old(
@@ -94,13 +88,4 @@ impl Recorder {
             file: None,
         }
     }
-}
-
-fn combined_armed_peak(peaks: &[f32], channels: &[Channel]) -> f32 {
-    channels
-        .iter()
-        .zip(peaks)
-        .filter(|(c, _)| c.armed)
-        .map(|(_, &p)| p)
-        .fold(0.0_f32, f32::max)
 }

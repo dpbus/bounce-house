@@ -160,10 +160,6 @@ impl App {
         self.capture().map(|c| c.absolute(rel))
     }
 
-    pub fn recording_duration_secs(&self) -> Option<u64> {
-        self.recording_duration_millis().map(|ms| ms / 1000)
-    }
-
     pub fn recording_duration_millis(&self) -> Option<u64> {
         let session = self.session()?;
         let sr = (session.sample_rate().0 as u64).max(1);
@@ -612,12 +608,6 @@ impl App {
             capture.resume();
         }
         Ok(())
-    }
-
-    pub(crate) fn cycle_waveform_window(&mut self) {
-        if let Some(recorder) = self.recorder_mut() {
-            recorder.cycle_waveform_window();
-        }
     }
 
     pub(crate) fn set_waveform_window(&mut self, secs: u64) {

@@ -90,7 +90,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, view: &View) {
         app.transport(),
         TransportMode::Recording | TransportMode::Paused
     );
-    let layout = TimelineLayout::new(app.recording_duration_secs().unwrap_or(0), panel_rows);
+    let layout = TimelineLayout::new(
+        app.recording_duration_millis().unwrap_or(0) / 1000,
+        panel_rows,
+    );
 
     // In review: where the playhead is, whether it's moving, and where
     // the part it's in starts.

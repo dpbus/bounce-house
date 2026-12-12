@@ -48,7 +48,7 @@ fn separator() -> Vec<Span<'static>> {
 /// it's that recording's length instead, so it stops counting.
 fn session_duration_spans(app: &App) -> Vec<Span<'static>> {
     let secs = if app.is_reviewing() {
-        app.recording_duration_secs().unwrap_or(0)
+        app.recording_duration_millis().unwrap_or(0) / 1000
     } else {
         app.live_secs()
     };

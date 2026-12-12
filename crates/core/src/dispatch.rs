@@ -55,7 +55,6 @@ pub enum Action {
     },
     ToggleArmed(u16),
     SetLabel(u16, Option<String>),
-    CycleWaveformWindow,
     SetWaveformWindow {
         secs: u64,
     },
@@ -90,7 +89,6 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         } => app.set_folders(&sessions, &bounces, &templates)?,
         Action::ToggleArmed(channel) => app.toggle_armed(channel),
         Action::SetLabel(channel, label) => app.set_label(channel, label),
-        Action::CycleWaveformWindow => app.cycle_waveform_window(),
         Action::SetWaveformWindow { secs } => app.set_waveform_window(secs),
     }
     Ok(())

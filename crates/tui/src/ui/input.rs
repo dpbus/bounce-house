@@ -2,6 +2,7 @@ use crossterm::event::KeyEvent;
 
 use bounce_core::app::{App, AppError};
 use bounce_core::dispatch::{Action, dispatch};
+use bounce_core::level_history::WAVEFORM_WINDOWS_SECS;
 
 use crate::ui::keymap::{KeyAction, action_for};
 use crate::ui::modals::{
@@ -85,7 +86,12 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::StartRecording => send(Action::StartRecording, app, view),
         KeyAction::OpenConfirmStop => view.open_confirm_stop(),
         KeyAction::OpenConfirmQuit => view.open_confirm_quit(),
-        KeyAction::CycleWaveformWindow => send(Action::CycleWaveformWindow, app, view),
+        KeyAction::CycleWaveformWindow => {
+            if let Some(recorder) = app.recorder() {
+                let secs = next_window(recorder.level_history.window_secs());
+                send(Action::SetWaveformWindow { secs }, app, view);
+            }
+        }
         KeyAction::TogglePlayback => send(Action::TogglePlayback, app, view),
         KeyAction::DropMarker => send(Action::DropMarker, app, view),
         KeyAction::MarkAndNameTake => {
@@ -134,11 +140,27 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
     }
 }
 
+/// The next waveform length after `secs`, back to the shortest after
+/// the longest.
+fn next_window(secs: u64) -> u64 {
+    let i = WAVEFORM_WINDOWS_SECS
+        .iter()
+        .position(|&w| w == secs)
+        .unwrap_or(0);
+    WAVEFORM_WINDOWS_SECS[(i + 1) % WAVEFORM_WINDOWS_SECS.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     use super::*;
+
+    #[test]
+    fn next_window_steps_up_and_wraps() {
+        assert_eq!(next_window(10), 30);
+        assert_eq!(next_window(1800), 10);
+    }
     use bounce_core::availability::Kind;
     use bounce_core::mode::TransportMode;
 

@@ -1,8 +1,9 @@
+use uuid::Uuid;
+
 use crate::app::App;
 use crate::level_history::LevelSample;
 use crate::mode::Mode;
 use crate::recorder::Recorder;
-use crate::timeline::BounceStatus;
 
 /// One column's loudness, and whether it was recorded audio.
 pub type Amp = Option<(f32, bool)>;
@@ -15,8 +16,8 @@ pub struct MarkerColumn {
     pub color: Option<u8>,
 }
 
-/// The last `window_secs` of the armed inputs, squeezed into columns,
-/// scrolling.
+/// The last `window_secs` of the loudest armed input, squeezed into
+/// columns, scrolling.
 pub struct LiveWaveform {
     pub window_secs: u64,
     pub amps: Vec<Amp>,
@@ -33,13 +34,11 @@ pub struct LiveTracks {
 }
 
 /// The columns a take covers, clipped to the window.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TakeSpan {
+    pub take: Uuid,
     pub start_col: usize,
     pub end_col: usize,
-    pub name: String,
-    pub color: u8,
-    pub bounce: BounceStatus,
 }
 
 impl App {
@@ -47,9 +46,17 @@ impl App {
     pub fn live_waveform(&self, cols: usize) -> Option<LiveWaveform> {
         let (recorder, layout) = self.live_layout(cols)?;
         let history = &recorder.level_history;
+        let armed: Vec<usize> = recorder
+            .scene
+            .channels()
+            .iter()
+            .filter(|c| c.armed)
+            .map(|c| usize::from(c.index))
+            .collect();
+        let loudest = history.loudest_since(armed, layout.leftmost_sample);
         Some(LiveWaveform {
             window_secs: history.window_secs(),
-            amps: waveform_amps(history.samples_since(layout.leftmost_sample), &layout),
+            amps: waveform_amps(loudest, &layout),
             markers: self.live_markers(&layout),
         })
     }
@@ -81,11 +88,9 @@ impl App {
                         let end_col = layout.sample_to_column(end)?;
                         let start = self.relative_to_absolute(t.start_sample)?;
                         Some(TakeSpan {
+                            take: t.id,
                             start_col: layout.sample_to_column(start).unwrap_or(0),
                             end_col,
-                            name: t.name.clone(),
-                            color: t.color_index,
-                            bounce: t.bounce_status,
                         })
                     })
                     .collect()

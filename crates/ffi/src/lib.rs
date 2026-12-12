@@ -335,7 +335,7 @@ impl AppEngine {
             session: app.session().map(|s| s.name.clone()),
             transport: app.transport().into(),
             input: app.recorder().map(|r| r.input_device.name().to_string()),
-            recorded_secs: app.recording_duration_secs().unwrap_or(0),
+            recorded_secs: app.recording_duration_millis().unwrap_or(0) / 1000,
             channels,
             takes,
             bounces_in_flight: app.bounces_in_flight() as u32,
@@ -378,6 +378,7 @@ impl AppEngine {
     pub fn live_tracks(&self, columns: u32) -> Option<LiveTracks> {
         let app = self.engine.lock();
         let tracks = app.live_tracks(columns as usize)?;
+        let takes = app.session().map_or(&[][..], |s| s.timeline().takes());
         Some(LiveTracks {
             window_secs: tracks.window_secs,
             lanes: tracks
@@ -402,12 +403,15 @@ impl AppEngine {
             takes: tracks
                 .takes
                 .into_iter()
-                .map(|t| TakeSpan {
-                    start_column: t.start_col as u32,
-                    end_column: t.end_col as u32,
-                    name: t.name,
-                    color: t.color,
-                    bounce: t.bounce.into(),
+                .filter_map(|span| {
+                    let take = takes.iter().find(|t| t.id == span.take)?;
+                    Some(TakeSpan {
+                        start_column: span.start_col as u32,
+                        end_column: span.end_col as u32,
+                        name: take.name.clone(),
+                        color: take.color_index,
+                        bounce: take.bounce_status.into(),
+                    })
                 })
                 .collect(),
         })
@@ -420,10 +424,6 @@ impl AppEngine {
 
     pub fn set_waveform_window(&self, secs: u64) -> Result<(), EngineError> {
         self.send(Action::SetWaveformWindow { secs })
-    }
-
-    pub fn cycle_waveform_window(&self) -> Result<(), EngineError> {
-        self.send(Action::CycleWaveformWindow)
     }
 
     /// Trouble the devices have reported since last asked, once each.
