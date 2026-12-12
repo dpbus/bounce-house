@@ -410,7 +410,7 @@ impl Home {
                 };
                 vec![
                     Span::styled(
-                        format!("{:>2}  ", channel.index + 1),
+                        format!("{:>2}  ", channel.number()),
                         Style::default().fg(Color::DarkGray),
                     ),
                     Span::styled(
@@ -929,7 +929,7 @@ fn channel_name(channel: &Channel) -> String {
     channel
         .label
         .clone()
-        .unwrap_or_else(|| format!("Ch {}", channel.index + 1))
+        .unwrap_or_else(|| format!("Ch {}", channel.number()))
 }
 
 /// A labelled line that isn't a choice, like the room left on disk.

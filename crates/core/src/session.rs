@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(recorded.len(), 1);
         assert_eq!(recorded[0].index, 0);
         assert_eq!(recorded[0].label.as_deref(), Some("Kick"));
-        assert_eq!(recorded[0].file, PathBuf::from("tracks/ch00-Kick.wav"));
+        assert_eq!(recorded[0].file, PathBuf::from("tracks/ch01-Kick.wav"));
 
         assert!(session.has_recording());
         assert_eq!(session.tracks().len(), 1);

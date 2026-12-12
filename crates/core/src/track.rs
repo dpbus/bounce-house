@@ -9,3 +9,10 @@ pub struct Track {
     pub label: Option<String>,
     pub file: PathBuf,
 }
+
+impl Track {
+    /// The input's number as people read it, counting from 1.
+    pub fn number(&self) -> u16 {
+        self.index + 1
+    }
+}

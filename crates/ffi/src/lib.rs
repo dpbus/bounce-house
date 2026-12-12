@@ -130,6 +130,8 @@ pub enum Transport {
 #[derive(uniffi::Record)]
 pub struct Channel {
     pub index: u16,
+    /// As people read it, counting from 1.
+    pub number: u16,
     pub label: Option<String>,
     pub armed: bool,
 }
@@ -253,6 +255,7 @@ impl AppEngine {
                     .iter()
                     .map(|c| Channel {
                         index: c.index,
+                        number: c.number(),
                         label: c.label.clone(),
                         armed: c.armed,
                     })

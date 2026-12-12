@@ -72,9 +72,13 @@ pub fn session_file_in(dir: &Path) -> PathBuf {
 fn track_filename(channel: &Channel) -> String {
     match channel.label.as_deref().map(str::trim) {
         Some(label) if !label.is_empty() => {
-            format!("ch{:02}-{}.wav", channel.index, paths::filename_safe(label))
+            format!(
+                "ch{:02}-{}.wav",
+                channel.number(),
+                paths::filename_safe(label)
+            )
         }
-        _ => format!("ch{:02}.wav", channel.index),
+        _ => format!("ch{:02}.wav", channel.number()),
     }
 }
 
@@ -102,16 +106,21 @@ mod tests {
     fn track_filename_uses_label_when_present() {
         assert_eq!(
             track_filename(&Channel::fixture(7, Some("Kick"), true)),
-            "ch07-Kick.wav"
+            "ch08-Kick.wav"
         );
     }
 
     #[test]
+    fn track_filename_counts_inputs_from_one() {
+        assert_eq!(track_filename(&Channel::fixture(0, None, true)), "ch01.wav");
+    }
+
+    #[test]
     fn track_filename_omits_label_when_blank() {
-        assert_eq!(track_filename(&Channel::fixture(3, None, true)), "ch03.wav");
+        assert_eq!(track_filename(&Channel::fixture(3, None, true)), "ch04.wav");
         assert_eq!(
             track_filename(&Channel::fixture(3, Some("   "), true)),
-            "ch03.wav"
+            "ch04.wav"
         );
     }
 
@@ -119,7 +128,7 @@ mod tests {
     fn track_filename_sanitizes_unsafe_label_chars() {
         assert_eq!(
             track_filename(&Channel::fixture(0, Some("kick/snare"), true)),
-            "ch00-kick_snare.wav"
+            "ch01-kick_snare.wav"
         );
     }
 
@@ -127,7 +136,7 @@ mod tests {
     fn track_file_nests_under_tracks_dir() {
         assert_eq!(
             SessionFiles::track_file(&Channel::fixture(0, Some("Kick"), true)),
-            PathBuf::from("tracks/ch00-Kick.wav")
+            PathBuf::from("tracks/ch01-Kick.wav")
         );
     }
 }

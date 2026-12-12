@@ -237,7 +237,7 @@ fn channel_row(
 
     let mut spans = vec![
         Span::styled(channel_marker(channel), channel_marker_style(channel)),
-        Span::styled(format!(" Ch{:>3} ", channel.index), row_style),
+        Span::styled(format!(" Ch{:>3} ", channel.number()), row_style),
     ];
     spans.extend(horizontal_meter(level, Some(peak), METER_WIDTH, false));
     spans.push(Span::raw(" "));

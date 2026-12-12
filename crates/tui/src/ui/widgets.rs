@@ -364,7 +364,7 @@ pub fn channel_preview_row(channel: &Channel) -> Line<'static> {
     let label = channel.label.clone().unwrap_or_else(|| "—".to_string());
     Line::from(vec![
         Span::styled(channel_marker(channel), channel_marker_style(channel)),
-        Span::styled(format!(" Ch {:>2}  ", channel.index), row_style),
+        Span::styled(format!(" Ch {:>2}  ", channel.number()), row_style),
         Span::styled(label, row_style),
     ])
 }

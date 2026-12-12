@@ -190,7 +190,7 @@ fn channel_strip(frame: &mut Frame, area: Rect, channel: &Channel, app: &App) {
     let header = Line::from(vec![
         Span::styled(glyph, Style::default().fg(glyph_color)),
         Span::raw(" "),
-        Span::styled(format!("Ch {:>2}", channel.index), name_style),
+        Span::styled(format!("Ch {:>2}", channel.number()), name_style),
     ]);
     frame.render_widget(
         Paragraph::new(header).alignment(Alignment::Center),
@@ -223,7 +223,7 @@ fn track_strip(frame: &mut Frame, area: Rect, i: usize, track: &Track, app: &App
         chunks[0],
     );
     frame.render_widget(
-        Paragraph::new(format!("Ch {:>2}", track.index)).alignment(Alignment::Center),
+        Paragraph::new(format!("Ch {:>2}", track.number())).alignment(Alignment::Center),
         chunks[1],
     );
     frame.render_widget(

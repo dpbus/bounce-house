@@ -57,7 +57,7 @@ struct ArmButton: View {
     let channel: Channel
     let toggle: () -> Void
 
-    private var name: String { channel.label ?? "\(channel.index + 1)" }
+    private var name: String { channel.label ?? "\(channel.number)" }
 
     var body: some View {
         Button(action: toggle) {
@@ -74,7 +74,7 @@ struct ArmButton: View {
         }
         .buttonStyle(.plain)
         .help(channel.armed ? "Disarm" : "Arm")
-        .accessibilityLabel(channel.label ?? "Input \(channel.index + 1)")
+        .accessibilityLabel(channel.label ?? "Input \(channel.number)")
         .accessibilityValue(channel.armed ? "Armed" : "Not armed")
     }
 }

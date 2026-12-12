@@ -17,6 +17,11 @@ impl Channel {
             armed: false,
         }
     }
+
+    /// The input's number as people read it, counting from 1.
+    pub fn number(&self) -> u16 {
+        self.index + 1
+    }
 }
 
 #[cfg(test)]
