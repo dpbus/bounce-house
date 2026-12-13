@@ -31,6 +31,8 @@ pub struct Player {
 pub enum Seek {
     /// Seconds forward, or back when negative.
     By(i64),
+    /// To a sample of the recording.
+    To(u64),
     PreviousMarker,
     NextMarker,
     Start,

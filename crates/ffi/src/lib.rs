@@ -12,8 +12,11 @@ use bounce_core::dispatch::{Action, dispatch};
 use bounce_core::last_used::LastUsed;
 use bounce_core::level_history::WAVEFORM_WINDOWS_SECS;
 use bounce_core::mode::TransportMode;
+use bounce_core::peak_map::ScanStatus;
+use bounce_core::player::Seek as CoreSeek;
+use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
-use bounce_core::timeline::BounceStatus;
+use bounce_core::timeline::{BounceStatus, Timeline};
 
 uniffi::setup_scaffolding!();
 
@@ -199,6 +202,50 @@ pub struct TakeRow {
     pub color: u8,
 }
 
+/// A saved session that can be opened for review.
+#[derive(uniffi::Record)]
+pub struct PastSession {
+    pub path: String,
+    pub name: String,
+    /// When it was started, in seconds since 1970, when known.
+    pub started: Option<i64>,
+    pub length_secs: u64,
+    pub tracks: u32,
+    pub takes: u32,
+}
+
+/// A finished recording open for listening back.
+#[derive(uniffi::Record)]
+pub struct Review {
+    pub length_millis: u64,
+    pub sample_rate: u32,
+    /// Its tracks, in the order of `review_tracks`' lanes.
+    pub tracks: Vec<Channel>,
+    /// How much of the waveform has been read from the tracks, while
+    /// it's still being read.
+    pub building_percent: Option<u8>,
+    /// A track couldn't be read for the waveform.
+    pub waveform_failed: bool,
+}
+
+/// Every track of the recording, start to end, sized for one view.
+#[derive(uniffi::Record)]
+pub struct ReviewTracks {
+    pub lanes: Vec<Lane>,
+    pub markers: Vec<WaveMarker>,
+    pub takes: Vec<TakeSpan>,
+}
+
+/// Where to move the playhead.
+#[derive(uniffi::Enum)]
+pub enum Seek {
+    Start,
+    End,
+    PreviousMarker,
+    NextMarker,
+    Millis { millis: u64 },
+}
+
 /// The state that changes now and then, for views to observe. Levels
 /// change every frame and come from `meters` instead.
 #[derive(uniffi::Record)]
@@ -216,6 +263,8 @@ pub struct Snapshot {
     pub waveform_window_secs: Option<u64>,
     /// The live input's rate, while there is one.
     pub sample_rate: Option<u32>,
+    /// The recording, once it's finished.
+    pub review: Option<Review>,
 }
 
 #[derive(uniffi::Object)]
@@ -266,6 +315,48 @@ impl AppEngine {
             input: device,
             template: None,
         })
+    }
+
+    /// Saved sessions with a recording, newest first.
+    pub fn recent_sessions(&self) -> Result<Vec<PastSession>, EngineError> {
+        let settings = self.engine.lock().settings().clone();
+        Ok(session::list(&settings)?
+            .iter()
+            .filter(|s| s.has_recording())
+            .map(|s| PastSession {
+                path: s.dir().to_string_lossy().into_owned(),
+                name: s.name.clone(),
+                started: s.created_at().map(|at| at.timestamp()),
+                length_secs: s.timeline().secs_at(s.end_sample().unwrap_or(0)),
+                tracks: s.tracks().len() as u32,
+                takes: s.timeline().takes().len() as u32,
+            })
+            .collect())
+    }
+
+    /// Opens the session saved at `path` for review, in place of any
+    /// open one. Refused while recording.
+    pub fn open_session(&self, path: String) -> Result<(), EngineError> {
+        self.send(Action::OpenSession(path.into()))
+    }
+
+    /// Pauses, or plays on from the playhead.
+    pub fn toggle_playback(&self) -> Result<(), EngineError> {
+        self.send(Action::TogglePlayback)
+    }
+
+    pub fn seek(&self, to: Seek) -> Result<(), EngineError> {
+        let mut app = self.engine.lock();
+        let rate = app.session().map_or(1, |s| u64::from(s.sample_rate().0));
+        let seek = match to {
+            Seek::Start => CoreSeek::Start,
+            Seek::End => CoreSeek::End,
+            Seek::PreviousMarker => CoreSeek::PreviousMarker,
+            Seek::NextMarker => CoreSeek::NextMarker,
+            Seek::Millis { millis } => CoreSeek::To(millis * rate / 1000),
+        };
+        dispatch(Action::Seek(seek), &mut app)?;
+        Ok(())
     }
 
     pub fn toggle_armed(&self, channel: u16) -> Result<(), EngineError> {
@@ -347,19 +438,34 @@ impl AppEngine {
             bounces_in_flight: app.bounces_in_flight() as u32,
             waveform_window_secs: app.recorder().map(|r| r.level_history.window_secs()),
             sample_rate: app.recorder().map(|r| r.input_device.sample_rate().0),
+            review: review(&app),
         }
     }
 
-    /// How far into the recording, in milliseconds, for a clock that
-    /// shows fractions of a second. Cheap enough to call every frame.
+    /// How far into the recording, or in review where the playhead
+    /// is, in milliseconds, for a clock that shows fractions of a
+    /// second. Cheap enough to call every frame.
     pub fn clock_millis(&self) -> u64 {
-        self.engine.lock().recording_duration_millis().unwrap_or(0)
+        let app = self.engine.lock();
+        match (app.player(), app.session()) {
+            (Some(player), Some(session)) => millis(player.playhead(), session),
+            _ => app.recording_duration_millis().unwrap_or(0),
+        }
     }
 
     /// The live input's meters, in the same order as the snapshot's
     /// channels. Cheap enough to call every frame.
     pub fn meters(&self) -> Vec<Meter> {
         let app = self.engine.lock();
+        if let Some(player) = app.player() {
+            let levels = player.meters.display_levels();
+            let holds = player.meters.peak_holds();
+            return levels
+                .iter()
+                .zip(holds)
+                .map(|(&level, &peak_hold)| Meter { level, peak_hold })
+                .collect();
+        }
         let Some(recorder) = app.recorder() else {
             return Vec::new();
         };
@@ -423,6 +529,49 @@ impl AppEngine {
         })
     }
 
+    /// Every track of the finished recording `columns` wide, or nothing
+    /// outside review.
+    pub fn review_tracks(&self, columns: u32) -> Option<ReviewTracks> {
+        let app = self.engine.lock();
+        let peaks = app.player()?.peaks.peaks();
+        let session = app.session()?;
+        let timeline = session.timeline();
+        let layout = ReviewLayout {
+            end: session.end_sample().unwrap_or(0).max(1),
+            columns: u64::from(columns.max(1)),
+        };
+        let lanes = session
+            .tracks()
+            .iter()
+            .map(|track| {
+                let levels: Vec<f32> = (0..layout.columns)
+                    .map(|c| {
+                        peaks
+                            .track(track.index)
+                            .and_then(|map| map.peak_between(layout.samples(c)))
+                            .unwrap_or(-1.0)
+                    })
+                    .collect();
+                Lane {
+                    recorded: levels.iter().map(|&l| l >= 0.0).collect(),
+                    levels,
+                }
+            })
+            .collect();
+        Some(ReviewTracks {
+            lanes,
+            markers: timeline
+                .markers()
+                .iter()
+                .map(|m| WaveMarker {
+                    column: layout.column(m.sample),
+                    take_color: timeline.marker_color_index(m.sample),
+                })
+                .collect(),
+            takes: review_takes(timeline, &layout),
+        })
+    }
+
     /// The lengths the live waveform can show, shortest first.
     pub fn waveform_windows(&self) -> Vec<u64> {
         WAVEFORM_WINDOWS_SECS.to_vec()
@@ -444,6 +593,64 @@ impl AppEngine {
         dispatch(action, &mut self.engine.lock())?;
         Ok(())
     }
+}
+
+fn review(app: &App) -> Option<Review> {
+    let player = app.player()?;
+    let session = app.session()?;
+    let peaks = &player.peaks;
+    let length = player.length().max(1);
+    Some(Review {
+        length_millis: millis(player.length(), session),
+        sample_rate: session.sample_rate().0,
+        tracks: session
+            .tracks()
+            .iter()
+            .map(|t| Channel {
+                index: t.index,
+                number: t.number(),
+                label: t.label.clone(),
+                armed: false,
+            })
+            .collect(),
+        building_percent: (peaks.status() == ScanStatus::Scanning)
+            .then(|| (peaks.peaks().covered_samples() * 100 / length).min(99) as u8),
+        waveform_failed: peaks.status() == ScanStatus::Failed,
+    })
+}
+
+fn millis(sample: u64, session: &Session) -> u64 {
+    sample * 1000 / u64::from(session.sample_rate().0).max(1)
+}
+
+/// The whole recording squeezed into `columns`, start to end.
+struct ReviewLayout {
+    end: u64,
+    columns: u64,
+}
+
+impl ReviewLayout {
+    fn samples(&self, column: u64) -> std::ops::Range<u64> {
+        column * self.end / self.columns..((column + 1) * self.end).div_ceil(self.columns)
+    }
+
+    fn column(&self, sample: u64) -> u32 {
+        (sample.min(self.end) * self.columns / self.end).min(self.columns - 1) as u32
+    }
+}
+
+fn review_takes(timeline: &Timeline, layout: &ReviewLayout) -> Vec<TakeSpan> {
+    timeline
+        .takes()
+        .iter()
+        .map(|t| TakeSpan {
+            start_column: layout.column(t.start_sample),
+            end_column: layout.column(t.end_sample),
+            name: t.name.clone(),
+            color: t.color_index,
+            bounce: t.bounce_status.into(),
+        })
+        .collect()
 }
 
 impl From<TransportMode> for Transport {

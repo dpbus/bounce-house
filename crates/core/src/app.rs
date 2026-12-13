@@ -227,6 +227,7 @@ impl App {
         let markers = timeline.markers().iter().map(|m| m.sample);
         let to = match seek {
             Seek::By(secs) => at.saturating_add_signed(secs * rate),
+            Seek::To(sample) => sample,
             Seek::Start => 0,
             Seek::End => player.length(),
             Seek::PreviousMarker => markers.filter(|&m| m + grace < at).max().unwrap_or(0),

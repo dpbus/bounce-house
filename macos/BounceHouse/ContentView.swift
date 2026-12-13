@@ -41,20 +41,15 @@ struct SessionView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            if let engine = model.engine, !snapshot.channels.isEmpty {
+            if let engine = model.engine, !snapshot.channels.isEmpty || snapshot.review != nil {
                 TracksView(
                     engine: engine,
                     snapshot: snapshot,
                     rolling: rolling,
                     toggleArmed: model.toggleArmed,
                     setWindow: model.setWaveformWindow,
-                    windows: model.waveformWindows
-                )
-            } else {
-                ContentUnavailableView(
-                    "Recorded",
-                    systemImage: "checkmark.circle",
-                    description: Text("Reviewing a recording comes next. Your takes are in the list.")
+                    windows: model.waveformWindows,
+                    seek: { model.seek(.millis(millis: $0)) }
                 )
             }
             if let message = model.message {
@@ -62,33 +57,54 @@ struct SessionView: View {
             }
         }
         .navigationTitle(snapshot.session ?? "Bounce House")
-        .navigationSubtitle(snapshot.input ?? "Reviewing")
+        .navigationSubtitle(subtitle)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                StopKey(rolling: rolling)
+            if snapshot.review != nil {
+                ToolbarItem(placement: .principal) {
+                    SeekKey(title: "Go to Start", symbol: "backward.end.fill", to: .start)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .principal) {
+                    SeekKey(title: "Previous Marker", symbol: "backward.fill", to: .previousMarker)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .principal) {
+                    PlayKey(snapshot: snapshot)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .principal) {
+                    SeekKey(title: "Next Marker", symbol: "forward.fill", to: .nextMarker)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .principal) {
+                    StopKey(rolling: rolling)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .principal) {
+                    PauseKey(snapshot: snapshot, rolling: rolling)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .principal) {
+                    RecordKey(snapshot: snapshot)
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .principal) {
-                PauseKey(snapshot: snapshot, rolling: rolling)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .principal) {
-                RecordKey(snapshot: snapshot)
-            }
-            .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .principal) {
                 ControlDisplay(engine: model.engine, snapshot: snapshot)
                     .padding(.leading, 10)
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
-                TextField("Take name", text: $takeName)
-                    .frame(width: 160)
-                    .onSubmit(markTake)
-                    .disabled(!rolling)
-                Button("Mark Take", systemImage: "flag", action: markTake)
-                    .disabled(!rolling || takeName.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .help("End a take here, named as typed")
+                if snapshot.review == nil {
+                    TextField("Take name", text: $takeName)
+                        .frame(width: 160)
+                        .onSubmit(markTake)
+                        .disabled(!rolling)
+                    Button("Mark Take", systemImage: "flag", action: markTake)
+                        .disabled(!rolling || takeName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .help("End a take here, named as typed")
+                }
                 Button("Takes", systemImage: "sidebar.right") { showingTakes.toggle() }
                     .help(showingTakes ? "Hide takes" : "Show takes")
             }
@@ -105,6 +121,12 @@ struct SessionView: View {
         } message: {
             Text("A session records once. To record again, start a new session.")
         }
+    }
+
+    private var subtitle: String {
+        guard let review = snapshot.review else { return snapshot.input ?? "" }
+        let tracks = review.tracks.count == 1 ? "1 track" : "\(review.tracks.count) tracks"
+        return "\(clock(review.lengthMillis / 1000)) · \(tracks)"
     }
 
     private func markTake() {

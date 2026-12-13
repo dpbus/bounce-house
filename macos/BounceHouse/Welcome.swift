@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The window the app opens with: pick an input and start a session.
+/// The window the app opens with: pick an input and start a session,
+/// or open one recorded before.
 struct WelcomeView: View {
     @Environment(EngineModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -8,6 +9,20 @@ struct WelcomeView: View {
     @State private var starting = false
 
     var body: some View {
+        HStack(spacing: 0) {
+            newSession
+            if model.startupError == nil {
+                Divider()
+                RecentSessions(sessions: model.recentSessions, open: open)
+                    .frame(width: 300)
+            }
+        }
+        .frame(height: 440)
+        .containerBackground(.thickMaterial, for: .window)
+        .onAppear { model.refreshRecentSessions() }
+    }
+
+    private var newSession: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 AppMark()
@@ -30,10 +45,8 @@ struct WelcomeView: View {
                 chooser
             }
         }
-        .padding(.bottom, 36)
         .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
-        .containerBackground(.thickMaterial, for: .window)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var chooser: some View {
@@ -84,6 +97,13 @@ struct WelcomeView: View {
         return "\(input.channels) inputs · \(input.sampleRate / 1000) kHz"
     }
 
+    private func open(_ session: PastSession) {
+        if model.openSession(session.path) {
+            openWindow(id: WindowID.session)
+            dismissWindow(id: WindowID.welcome)
+        }
+    }
+
     private func start() {
         starting = true
         Task {
@@ -93,6 +113,62 @@ struct WelcomeView: View {
             }
             starting = false
         }
+    }
+}
+
+/// Sessions recorded before, newest first. Double-click one to open it.
+struct RecentSessions: View {
+    let sessions: [PastSession]
+    let open: (PastSession) -> Void
+    @State private var selection: String?
+
+    var body: some View {
+        List(sessions, id: \.path, selection: $selection) { session in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title(session)).lineLimit(1)
+                Text(details(session))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 3)
+        }
+        .contextMenu(forSelectionType: String.self) { paths in
+            if let session = session(paths.first) {
+                Button("Open") { open(session) }
+            }
+        } primaryAction: { paths in
+            if let session = session(paths.first) {
+                open(session)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(.black.opacity(0.12))
+        .overlay {
+            if sessions.isEmpty {
+                ContentUnavailableView(
+                    "No Recordings Yet",
+                    systemImage: "clock",
+                    description: Text("Sessions you record show up here.")
+                )
+            }
+        }
+        .accessibilityLabel("Recent sessions")
+    }
+
+    private func session(_ path: String?) -> PastSession? {
+        sessions.first { $0.path == path }
+    }
+
+    private func title(_ session: PastSession) -> String {
+        guard let started = session.started else { return session.name }
+        return Date(timeIntervalSince1970: TimeInterval(started))
+            .formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func details(_ session: PastSession) -> String {
+        let takes = session.takes == 1 ? "1 take" : "\(session.takes) takes"
+        let tracks = session.tracks == 1 ? "1 track" : "\(session.tracks) tracks"
+        return "\(clock(session.lengthSecs)) · \(takes) · \(tracks)"
     }
 }
 

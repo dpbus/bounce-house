@@ -30,10 +30,7 @@ struct BounceHouseApp: App {
                 NewSessionCommand(model: delegate.model)
             }
             CommandMenu("Transport") {
-                Button("Record") { delegate.model.record() }
-                    .keyboardShortcut("r")
-                Button("Stop") { delegate.model.confirmingStop = true }
-                    .keyboardShortcut(".")
+                TransportCommands(model: delegate.model)
             }
         }
     }
@@ -67,6 +64,36 @@ struct NewSessionCommand: View {
         case .recording, .paused: true
         default: false
         }
+    }
+}
+
+/// Recording keys while a session records, and playing ones once it's
+/// recorded.
+struct TransportCommands: View {
+    let model: EngineModel
+
+    private var reviewing: Bool { model.snapshot?.review != nil }
+
+    var body: some View {
+        Button(model.snapshot?.transport == .playing ? "Pause" : "Play") { model.togglePlayback() }
+            .keyboardShortcut(.space, modifiers: [])
+            .disabled(!reviewing)
+        Button("Go to Start") { model.seek(.start) }
+            .keyboardShortcut(.return, modifiers: [])
+            .disabled(!reviewing)
+        Button("Previous Marker") { model.seek(.previousMarker) }
+            .keyboardShortcut(.leftArrow, modifiers: .option)
+            .disabled(!reviewing)
+        Button("Next Marker") { model.seek(.nextMarker) }
+            .keyboardShortcut(.rightArrow, modifiers: .option)
+            .disabled(!reviewing)
+        Divider()
+        Button("Record") { model.record() }
+            .keyboardShortcut("r")
+            .disabled(reviewing)
+        Button("Stop") { model.confirmingStop = true }
+            .keyboardShortcut(".")
+            .disabled(reviewing)
     }
 }
 

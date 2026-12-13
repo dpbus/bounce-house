@@ -11,6 +11,7 @@ final class EngineModel {
     private(set) var startupError: String?
     private(set) var inputs: [Input] = []
     private(set) var snapshot: Snapshot?
+    private(set) var recentSessions: [PastSession] = []
     var selectedInput: String?
     var message: String?
     var confirmingStop = false
@@ -92,6 +93,28 @@ final class EngineModel {
             refreshInputs()
         }
         return done
+    }
+
+    func refreshRecentSessions() {
+        do {
+            recentSessions = try engine?.recentSessions() ?? []
+        } catch {
+            recentSessions = []
+            message = describe(error)
+        }
+    }
+
+    /// Opens a saved session for review, saying whether it did.
+    func openSession(_ path: String) -> Bool {
+        perform { try engine?.openSession(path: path) }
+    }
+
+    func togglePlayback() {
+        perform { try engine?.togglePlayback() }
+    }
+
+    func seek(_ to: Seek) {
+        perform { try engine?.seek(to: to) }
     }
 
     func toggleArmed(_ channel: UInt16) {

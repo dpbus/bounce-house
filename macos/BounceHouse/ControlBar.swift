@@ -91,6 +91,33 @@ struct RecordKey: View {
     }
 }
 
+/// Moves the playhead in review.
+struct SeekKey: View {
+    let title: String
+    let symbol: String
+    let to: Seek
+    @Environment(EngineModel.self) private var model
+
+    var body: some View {
+        Button(title, systemImage: symbol) { model.seek(to) }
+            .buttonStyle(TransportKey())
+            .help(title)
+    }
+}
+
+struct PlayKey: View {
+    let snapshot: Snapshot
+    @Environment(EngineModel.self) private var model
+
+    private var playing: Bool { snapshot.transport == .playing }
+
+    var body: some View {
+        Button(playing ? "Pause" : "Play", systemImage: "play.fill") { model.togglePlayback() }
+            .buttonStyle(TransportKey(lit: playing ? Color(red: 0.2, green: 0.62, blue: 0.3) : nil))
+            .help(playing ? "Pause" : "Play from the playhead")
+    }
+}
+
 /// The clock and the recorder's settings, each value over a small
 /// label, on a dark panel.
 struct ControlDisplay: View {
@@ -98,6 +125,14 @@ struct ControlDisplay: View {
     let snapshot: Snapshot
 
     private var armed: Int { snapshot.channels.filter(\.armed).count }
+
+    /// Armed inputs while recording; the recording's tracks after.
+    private var tracks: (Int, String) {
+        if let review = snapshot.review {
+            return (review.tracks.count, "TRACKS")
+        }
+        return (armed, "ARMED")
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -108,7 +143,7 @@ struct ControlDisplay: View {
             divider
             field(rateText, "KHZ").frame(width: 58)
             divider
-            field("\(armed)", "ARMED").frame(width: 58)
+            field("\(tracks.0)", tracks.1).frame(width: 58)
             divider
             field(mode.0, "MODE", ink: mode.1).frame(width: 74)
         }
@@ -142,17 +177,17 @@ struct ControlDisplay: View {
         case .recording: ("REC", Color(red: 1, green: 0.3, blue: 0.25))
         case .paused: ("PAUSE", .orange)
         case .playing: ("PLAY", .green)
-        case .idle: (snapshot.input == nil ? "DONE" : "READY", displayInk)
+        case .idle: (snapshot.review != nil ? "STOP" : "READY", displayInk)
         }
     }
 
     private var rateText: String {
-        guard let rate = snapshot.sampleRate else { return "–" }
+        guard let rate = snapshot.sampleRate ?? snapshot.review?.sampleRate else { return "–" }
         return rate % 1000 == 0 ? "\(rate / 1000)" : String(format: "%.1f", Double(rate) / 1000)
     }
 
     private var accessibilityText: String {
-        "\(longClock(snapshot.recordedSecs)), \(mode.0.lowercased()), \(armed) armed"
+        "\(longClock((engine?.clockMillis() ?? 0) / 1000)), \(mode.0.lowercased()), \(tracks.0) \(tracks.1.lowercased())"
     }
 }
 
