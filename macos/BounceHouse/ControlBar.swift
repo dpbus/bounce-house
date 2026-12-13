@@ -163,6 +163,12 @@ struct PlayKey: View {
     }
 }
 
+/// The clock's type, and how wide each of its characters is.
+private let clockFont = Font.system(size: 30, weight: .thin, design: .monospaced)
+private let clockAdvance = ("0" as NSString).size(
+    withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 30, weight: .thin)]
+).width
+
 /// The clock and the recorder's settings, each value over a small
 /// label, on a dark panel.
 struct ControlDisplay: View {
@@ -184,7 +190,7 @@ struct ControlDisplay: View {
             TimelineView(.animation(minimumInterval: 0.05)) { _ in
                 clockField(clockText(engine?.clockMillis() ?? 0))
             }
-            .frame(width: 150)
+            .frame(width: clockAdvance * 9 + 20)
             divider
             field(rateText, "KHZ").frame(width: 58)
             divider
@@ -192,7 +198,7 @@ struct ControlDisplay: View {
             divider
             field(mode.0, "MODE", ink: mode.1).frame(width: 74)
         }
-        .padding(.vertical, 3)
+        .frame(height: 48)
         .padding(.horizontal, 6)
         .background(displayFill, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.06), lineWidth: 1))
@@ -203,7 +209,7 @@ struct ControlDisplay: View {
     private func field(_ value: String, _ label: String, size: CGFloat = 15, ink: Color = displayInk) -> some View {
         VStack(spacing: 0) {
             Text(value)
-                .font(.system(size: size, weight: .medium, design: .rounded).monospacedDigit())
+                .font(.system(size: size, weight: .medium, design: .monospaced))
                 .foregroundStyle(ink)
                 .lineLimit(1)
             Text(label)
@@ -213,20 +219,32 @@ struct ControlDisplay: View {
         }
     }
 
-    /// Leading zeros dimmed.
+    /// Leading zeros dimmed, with each unit's label under its digits.
     private func clockField(_ time: String) -> some View {
         let lead = time.prefix { "0:".contains($0) }.count
         let dim = min(lead, time.count - 3)
-        let font = Font.system(size: 22, weight: .medium, design: .rounded).monospacedDigit()
-        return VStack(spacing: 0) {
+        let hours = time.count - 8
+        return VStack(spacing: -2) {
             Text("\(Text(time.prefix(dim)).foregroundStyle(Pro.lcdDim))\(Text(time.dropFirst(dim)).foregroundStyle(displayInk))")
-                .font(font)
+                .font(clockFont)
                 .lineLimit(1)
-            Text("HR   MIN   SEC")
-                .font(.system(size: 8, weight: .semibold))
-                .tracking(0.6)
-                .foregroundStyle(displayLabel)
+            HStack(spacing: 0) {
+                clockLabel("HR", over: hours)
+                clockLabel("", over: 1)
+                clockLabel("MIN", over: 2)
+                clockLabel("", over: 1)
+                clockLabel("SEC", over: 2)
+                clockLabel("", over: 2)
+            }
         }
+    }
+
+    private func clockLabel(_ label: String, over digits: Int) -> some View {
+        Text(label)
+            .font(.system(size: 8, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(displayLabel)
+            .frame(width: clockAdvance * CGFloat(digits))
     }
 
     private var divider: some View {

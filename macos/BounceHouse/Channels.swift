@@ -10,10 +10,21 @@ struct ChannelsSheet: View {
 
     private var channels: [Channel] { model.snapshot?.channels ?? [] }
 
+    /// The input, and the template the session started from, if any.
+    private var source: String? {
+        let parts = [model.snapshot?.input, model.snapshot?.template.map { "from “\($0)”" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Channels").font(.headline)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Channels").font(.headline)
+                    if let source {
+                        Text(source).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Text("\(channels.filter(\.armed).count) of \(channels.count) added")
                     .foregroundStyle(.secondary)

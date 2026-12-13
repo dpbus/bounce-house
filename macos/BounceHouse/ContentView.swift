@@ -33,6 +33,9 @@ extension EngineModel {
 }
 
 private let takesWidth: CGFloat = 260
+/// The strip along the top the window's buttons and the session's
+/// name sit in, in the control bar's color.
+private let titleStripHeight: CGFloat = 32
 
 struct SessionView: View {
     let snapshot: Snapshot
@@ -57,6 +60,7 @@ struct SessionView: View {
                 if model.showingTakes {
                     TakesList(takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment)
                         .background(Pro.inspector)
+                        .paneEdge()
                         .frame(width: takesWidth)
                         .overlay(alignment: .leading) { Color.black.opacity(0.7).frame(width: 1) }
                         .transition(.move(edge: .trailing))
@@ -64,15 +68,8 @@ struct SessionView: View {
             }
             .clipped()
         }
+        .ignoresSafeArea(.container, edges: .top)
         .navigationTitle(snapshot.session ?? "Bounce House")
-        .navigationSubtitle(subtitle)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Takes", systemImage: "sidebar.right") { model.toggleTakes() }
-                    .help(model.showingTakes ? "Hide takes (L)" : "Show takes (L)")
-            }
-        }
         .sheet(isPresented: $model.choosingChannels) {
             ChannelsSheet(model: model)
         }
@@ -132,6 +129,26 @@ struct SessionView: View {
     /// middle of the window, and the take being named. The two sides
     /// share the width left over equally, which is what centers it.
     private var controlBar: some View {
+        controls
+            .padding(.horizontal, 12)
+            .padding(.top, 26)
+            .padding(.bottom, 13)
+            .overlay(alignment: .top) {
+                Text(snapshot.session ?? "")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: titleStripHeight, alignment: .leading)
+                    .padding(.leading, 84)
+                    .allowsHitTesting(false)
+            }
+            .background(Pro.toolbar)
+        .overlay(alignment: .bottom) {
+            Color.black.frame(height: 2)
+        }
+    }
+
+    private var controls: some View {
         HStack(spacing: 14) {
             HStack {
                 Spacer(minLength: 0)
@@ -150,15 +167,18 @@ struct SessionView: View {
                     markKey
                 }
                 Spacer(minLength: 0)
+                takesKey
             }
             .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Pro.toolbar)
-        .overlay(alignment: .bottom) {
-            Color.black.opacity(0.7).frame(height: 1)
-        }
+    }
+
+    private var takesKey: some View {
+        Button("Takes", systemImage: "sidebar.right") { model.toggleTakes() }
+            .transportKey(lit: model.showingTakes ? .white.opacity(0.22) : nil)
+            .padding(transportKeyGap)
+            .background(Pro.capsule, in: Capsule())
+            .help(model.showingTakes ? "Hide takes (L)" : "Show takes (L)")
     }
 
     /// The transport, in its own capsule.
@@ -193,15 +213,6 @@ struct SessionView: View {
             .background(Pro.capsule, in: Capsule())
             .help("End a take here and name it (T)")
     }
-
-    private var subtitle: String {
-        guard let review = snapshot.review else {
-            return [snapshot.input, snapshot.template].compactMap { $0 }.joined(separator: " · ")
-        }
-        let tracks = review.tracks.count == 1 ? "1 track" : "\(review.tracks.count) tracks"
-        return "\(clock(review.lengthMillis / 1000)) · \(tracks)"
-    }
-
 }
 
 /// Every stretch between markers, oldest first, as the TUI's takes

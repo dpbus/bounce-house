@@ -22,7 +22,7 @@ struct BounceHouseApp: App {
                 .environment(delegate.model)
                 .preferredColorScheme(.dark)
         }
-        .windowToolbarStyle(.unifiedCompact)
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 760)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)

@@ -61,6 +61,7 @@ struct TracksView: View {
                 rulerCorner
                     .frame(width: headerWidth, height: rulerHeight)
                     .background(Pro.header)
+                    .paneEdge()
                 Rectangle().fill(separator).frame(width: 1)
                 TakeRuler(engine: engine, frames: frames, snapshot: snapshot, stretch: stretch, rename: rename)
                     .onTapGesture { seek(toX: $0.x) }
