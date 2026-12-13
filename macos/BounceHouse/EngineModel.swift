@@ -23,6 +23,14 @@ final class EngineModel {
     private(set) var snapshot: Snapshot?
     private(set) var recentSessions: [PastSession] = []
     var selectedInput: String?
+    private(set) var templates: [TemplateInfo] = []
+    /// The template a new session starts from, by key; none starts it
+    /// empty.
+    var selectedTemplate: String?
+    /// The template the last session changed, by name, until it's
+    /// updated or put off.
+    private(set) var templateOffer: String?
+    var savingTemplate = false
     var message: String?
     var confirmingStop = false
 
@@ -92,13 +100,15 @@ final class EngineModel {
     /// Opens a session on the chosen input, saying whether it did.
     func startSession() async -> Bool {
         guard let engine, let input = selectedInput else { return false }
+        let template = selectedTemplate
         if needsMicrophone(input), await !AVCaptureDevice.requestAccess(for: .audio) {
             message = "Bounce House can't hear your inputs without microphone access. Turn it on in System Settings › Privacy & Security › Microphone."
             return false
         }
         defer { refresh() }
         do {
-            try await Task.detached { try engine.startSession(input: input) }.value
+            try await Task.detached { try engine.startSession(input: input, template: template) }.value
+            templateOffer = nil
             message = nil
             refresh()
             choosingChannels = snapshot?.channels.contains(where: \.armed) == false
@@ -110,6 +120,41 @@ final class EngineModel {
             message = describe(error)
         }
         return false
+    }
+
+    /// Reads the templates folder again, offering the template the last
+    /// session started from.
+    func refreshTemplates() {
+        guard let engine else { return }
+        listTemplates()
+        selectedTemplate = engine.lastTemplate()
+        templateOffer = engine.templateOffer()
+    }
+
+    func listTemplates() {
+        templates = engine?.templates() ?? []
+    }
+
+    /// Saves the session's setup as a template, saying whether it did.
+    func saveTemplate(as name: String) -> Bool {
+        let done = perform { try engine?.saveTemplate(name: name.trimmingCharacters(in: .whitespaces)) }
+        if done {
+            listTemplates()
+        }
+        return done
+    }
+
+    func updateTemplate() {
+        if perform({ try engine?.updateTemplate() }) {
+            templateOffer = nil
+            listTemplates()
+        }
+    }
+
+    /// Leaves the template as it was. Starting a session drops the offer
+    /// for good.
+    func putOffTemplateUpdate() {
+        templateOffer = nil
     }
 
     /// Closes the session to choose an input again, saying whether it

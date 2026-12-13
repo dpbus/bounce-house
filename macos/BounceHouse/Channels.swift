@@ -122,3 +122,46 @@ final class MeterFeed {
         return i < fetched.count ? fetched[i] : Meter(level: 0, peakHold: 0)
     }
 }
+
+/// Names the session's setup to save as a template: which inputs are
+/// added, and every input's name.
+struct TemplateSaver: View {
+    let model: EngineModel
+    @State private var name: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: EngineModel, name: String) {
+        self.model = model
+        _name = State(initialValue: name)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+    private var replacing: Bool { model.templates.contains { $0.name == trimmed } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Save as Template").font(.headline)
+            Text("Saves which inputs are added and what every input is called, to start sessions from.")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+            Text(replacing ? "Replaces the template \u{201c}\(trimmed)\u{201d}." : " ")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(replacing ? "Replace" : "Save") {
+                    if model.saveTemplate(as: trimmed) { dismiss() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .onAppear { model.listTemplates() }
+    }
+}

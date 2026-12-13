@@ -15,6 +15,7 @@ use bounce_core::peak_map::{PeakMap, ScanStatus};
 use bounce_core::player::Seek as CoreSeek;
 use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
+use bounce_core::template::Template;
 use bounce_core::timeline::{BounceStatus, SegmentId, Timeline};
 
 uniffi::setup_scaffolding!();
@@ -224,6 +225,29 @@ pub struct NamingTarget {
     pub name: String,
 }
 
+/// A saved setup: which inputs to add, and every input's name.
+#[derive(uniffi::Record)]
+pub struct TemplateInfo {
+    /// Which template this is, to start a session with: its file.
+    pub key: String,
+    pub name: String,
+    /// The input it was made on.
+    pub device_name: String,
+    /// How many inputs it adds.
+    pub channels: u32,
+}
+
+impl From<&Template> for TemplateInfo {
+    fn from(template: &Template) -> Self {
+        TemplateInfo {
+            key: template.key(),
+            name: template.name.clone(),
+            device_name: template.device_name.clone(),
+            channels: template.scene.armed().count() as u32,
+        }
+    }
+}
+
 /// A saved session that can be opened for review.
 #[derive(uniffi::Record)]
 pub struct PastSession {
@@ -277,6 +301,8 @@ pub struct Snapshot {
     pub transport: Transport,
     /// The live device's name while setting up or recording.
     pub input: Option<String>,
+    /// The template the open session started from or last saved as.
+    pub template: Option<String>,
     pub recorded_secs: u64,
     pub channels: Vec<Channel>,
     pub takes: Vec<TakeRow>,
@@ -328,17 +354,73 @@ impl AppEngine {
         self.send(Action::GoHome)
     }
 
-    pub fn start_session(&self, input: String) -> Result<(), EngineError> {
+    /// Starts a session on `input`, set up as the template `template`
+    /// names, or with nothing added.
+    pub fn start_session(
+        &self,
+        input: String,
+        template: Option<String>,
+    ) -> Result<(), EngineError> {
         let device = DeviceInfo::list()
             .into_iter()
             .find(|d| d.name() == input)
             .ok_or_else(|| EngineError::InputUnavailable {
                 message: "it isn't connected".into(),
             })?;
+        let template = match template {
+            Some(key) => Some(
+                self.find_template(&key)
+                    .ok_or_else(|| EngineError::Failed {
+                        message: "That template is gone. Pick another.".into(),
+                    })?,
+            ),
+            None => None,
+        };
         self.send(Action::StartSession {
             input: device,
-            template: None,
+            template,
         })
+    }
+
+    /// The saved templates, by name.
+    pub fn templates(&self) -> Vec<TemplateInfo> {
+        self.engine
+            .lock()
+            .list_templates()
+            .iter()
+            .map(TemplateInfo::from)
+            .collect()
+    }
+
+    /// The template the last session was started with, to offer first,
+    /// if it's still there.
+    pub fn last_template(&self) -> Option<String> {
+        let app = self.engine.lock();
+        let remembered = app.last_used().template.clone()?;
+        app.list_templates()
+            .iter()
+            .find(|t| t.is(&remembered))
+            .map(Template::key)
+    }
+
+    /// Saves the session's inputs as a template called `name`, in place
+    /// of one already called that. Refused once recording starts.
+    pub fn save_template(&self, name: String) -> Result<(), EngineError> {
+        self.send(Action::SaveTemplate(name))
+    }
+
+    /// The template the last session changed, by name, while it can
+    /// still be updated.
+    pub fn template_offer(&self) -> Option<String> {
+        self.engine
+            .lock()
+            .pending_template_update()
+            .map(|t| t.name.clone())
+    }
+
+    /// Saves the changes the last session made back into its template.
+    pub fn update_template(&self) -> Result<(), EngineError> {
+        self.send(Action::UpdateTemplate)
     }
 
     /// Saved sessions with a recording, newest first.
@@ -511,6 +593,7 @@ impl AppEngine {
             session: app.session().map(|s| s.name.clone()),
             transport: app.transport().into(),
             input: app.recorder().map(|r| r.input_device.name().to_string()),
+            template: app.session().and_then(|s| s.template()).map(String::from),
             recorded_secs: app.recording_duration_millis().unwrap_or(0) / 1000,
             channels,
             takes,
@@ -681,6 +764,14 @@ impl AppEngine {
     fn send(&self, action: Action) -> Result<(), EngineError> {
         dispatch(action, &mut self.engine.lock())?;
         Ok(())
+    }
+
+    fn find_template(&self, key: &str) -> Option<Template> {
+        self.engine
+            .lock()
+            .list_templates()
+            .into_iter()
+            .find(|t| t.key() == key)
     }
 }
 

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The window the app opens with: pick an input and start a session,
-/// or open one recorded before.
+/// The window the app opens with: pick an input and a template and
+/// start a session, or open one recorded before.
 struct WelcomeView: View {
     @Environment(EngineModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -17,9 +17,12 @@ struct WelcomeView: View {
                     .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
             }
         }
-        .frame(height: 440)
+        .frame(height: 520)
         .containerBackground(.thickMaterial, for: .window)
-        .onAppear { model.refreshRecentSessions() }
+        .onAppear {
+            model.refreshRecentSessions()
+            model.refreshTemplates()
+        }
     }
 
     private var newSession: some View {
@@ -75,6 +78,28 @@ struct WelcomeView: View {
             Text(details)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("Template")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 10)
+            Picker("Template", selection: $model.selectedTemplate) {
+                Text("None").tag(String?.none)
+                if !model.templates.isEmpty {
+                    Divider()
+                }
+                ForEach(model.templates, id: \.key) { template in
+                    Text(template.name).tag(Optional(template.key))
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+            Text(templateDetails)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let offer = model.templateOffer {
+                TemplateOffer(name: offer, update: model.updateTemplate, putOff: model.putOffTemplateUpdate)
+                    .padding(.top, 8)
+            }
             if let message = model.message {
                 Text(message)
                     .font(.callout)
@@ -104,6 +129,15 @@ struct WelcomeView: View {
         return "\(input.channels) inputs · \(input.sampleRate / 1000) kHz"
     }
 
+    private var templateDetails: String {
+        guard let template = model.templates.first(where: { $0.key == model.selectedTemplate }) else {
+            return "Starts empty, to add the inputs you want."
+        }
+        let adds = template.channels == 1 ? "Adds 1 input" : "Adds \(template.channels) inputs"
+        guard template.deviceName != model.selectedInput else { return adds }
+        return "\(adds) · made on \(template.deviceName)"
+    }
+
     private func open(_ session: PastSession) {
         if model.openSession(session.path) {
             openWindow(id: WindowID.session)
@@ -120,6 +154,33 @@ struct WelcomeView: View {
             }
             starting = false
         }
+    }
+}
+
+/// The last session changed the inputs its template adds or their
+/// names; saving them back is offered once, as the TUI does.
+private struct TemplateOffer: View {
+    let name: String
+    let update: () -> Void
+    let putOff: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("The last session changed \u{201c}\(name)\u{201d}.")
+                .font(.caption)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button("Update", action: update)
+                .controlSize(.small)
+                .help("Save the last session's inputs and names into \u{201c}\(name)\u{201d}")
+            Button("Not Now", systemImage: "xmark", action: putOff)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Leave the template as it is")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

@@ -76,6 +76,9 @@ struct SessionView: View {
         .sheet(isPresented: $model.choosingChannels) {
             ChannelsSheet(model: model)
         }
+        .sheet(isPresented: $model.savingTemplate) {
+            TemplateSaver(model: model, name: snapshot.template ?? "")
+        }
         .confirmationDialog(
             "Stop recording?",
             isPresented: $model.confirmingStop
@@ -192,7 +195,9 @@ struct SessionView: View {
     }
 
     private var subtitle: String {
-        guard let review = snapshot.review else { return snapshot.input ?? "" }
+        guard let review = snapshot.review else {
+            return [snapshot.input, snapshot.template].compactMap { $0 }.joined(separator: " · ")
+        }
         let tracks = review.tracks.count == 1 ? "1 track" : "\(review.tracks.count) tracks"
         return "\(clock(review.lengthMillis / 1000)) · \(tracks)"
     }

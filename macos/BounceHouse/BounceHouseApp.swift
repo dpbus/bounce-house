@@ -30,6 +30,11 @@ struct BounceHouseApp: App {
             CommandGroup(replacing: .newItem) {
                 NewSessionCommand(model: delegate.model)
             }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save as Template…") { delegate.model.savingTemplate = true }
+                    .keyboardShortcut("s")
+                    .disabled(!delegate.model.canChooseChannels)
+            }
             CommandGroup(after: .toolbar) {
                 ZoomCommands(model: delegate.model)
             }
