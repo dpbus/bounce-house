@@ -37,7 +37,6 @@ struct BounceHouseApp: App {
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save as Template…") { delegate.model.savingTemplate = true }
-                    .keyboardShortcut("s")
                     .disabled(!delegate.model.canChooseChannels)
                 Divider()
                 Button("Show Bounces in Finder") { delegate.model.revealBounces() }
