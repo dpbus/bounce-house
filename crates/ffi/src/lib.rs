@@ -342,6 +342,9 @@ pub struct Snapshot {
     pub sample_rate: Option<u32>,
     /// The recording, once it's finished.
     pub review: Option<Review>,
+    /// In review, where the take or unnamed stretch the playhead is in
+    /// starts, in samples.
+    pub playhead_segment: Option<u64>,
 }
 
 /// Which neighbor a segment merges into.
@@ -789,6 +792,7 @@ impl AppEngine {
             waveform_window_secs: app.recorder().map(|r| r.level_history.window_secs()),
             sample_rate: app.recorder().map(|r| r.input_device.sample_rate().0),
             review: review(&app),
+            playhead_segment: playhead_segment(&app),
         }
     }
 
@@ -1095,6 +1099,12 @@ fn level_over(map: &PeakMap, samples: std::ops::Range<u64>) -> Option<f32> {
     let i = at as usize;
     let next = peaks.get(i + 1).unwrap_or(&peaks[i]);
     Some(peaks[i] + (next - peaks[i]) * (at - i as f64) as f32)
+}
+
+fn playhead_segment(app: &App) -> Option<u64> {
+    let timeline = app.session()?.timeline();
+    let at = timeline.segment_at(app.player()?.playhead())?;
+    timeline.segments().nth(at).map(|(start, _)| start)
 }
 
 fn review_takes(timeline: &Timeline, layout: &ReviewLayout) -> Vec<TakeSpan> {

@@ -40,6 +40,10 @@ struct TracksView: View {
 
     @State private var frames = FrameSource()
     @State private var laneWidth: CGFloat = 0
+    /// The track picked by clicking its header or lane, in review.
+    @State private var selected: UInt16?
+    @State private var hovered: UInt16?
+    @State private var menus = MenuWatch()
     /// The span in review, or the window's seconds live, as a pinch
     /// began.
     @State private var pinchStart: Double?
@@ -73,9 +77,15 @@ struct TracksView: View {
             Rectangle().fill(separator).frame(height: 1)
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
-                    TrackCanvas(engine: engine, frames: frames, snapshot: snapshot, rows: rows, stretch: stretch, heights: heights)
-                        .frame(height: heights.reduce(0, +))
-                        .onTapGesture { seek(toX: $0.x - headerWidth - 1) }
+                    TrackCanvas(
+                        engine: engine, frames: frames, snapshot: snapshot, rows: rows, stretch: stretch, heights: heights,
+                        selected: snapshot.review == nil ? nil : selected
+                    )
+                    .frame(height: heights.reduce(0, +))
+                    .onTapGesture { location in
+                        seek(toX: location.x - headerWidth - 1)
+                        select(track(at: location.y))
+                    }
                     VStack(spacing: 0) {
                         ForEach(rows, id: \.index) { channel in
                             TrackHeader(
@@ -87,6 +97,14 @@ struct TracksView: View {
                                 rename: { setLabel(channel.index, $0) }
                             )
                             .frame(width: headerWidth, height: zoom.height(of: channel.index))
+                            .simultaneousGesture(TapGesture().onEnded { select(channel.index) })
+                            .onHover { inside in
+                                if inside {
+                                    hovered = channel.index
+                                } else if hovered == channel.index {
+                                    hovered = nil
+                                }
+                            }
                             .overlay(alignment: .bottom) {
                                 RowResizer(channel: channel, zoom: zoom)
                             }
@@ -104,8 +122,33 @@ struct TracksView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width - headerWidth - 1 } action: { laneWidth = $0 }
+        .onChange(of: snapshot.session) { selected = nil }
+        .onAppear {
+            menus.watch { select(hovered) } closed: {}
+        }
+        .onDisappear { menus.stop() }
         .simultaneousGesture(pinch)
         .background(ScrollCatcher(leftInset: headerWidth + 1, scrolled: scrolled))
+    }
+
+    /// Picks a track, in review; before recording there's nothing to
+    /// pick one for.
+    private func select(_ track: UInt16?) {
+        if snapshot.review != nil, let track {
+            selected = track
+        }
+    }
+
+    /// The track whose row `y` falls in, down the lanes.
+    private func track(at y: CGFloat) -> UInt16? {
+        var bottom: CGFloat = 0
+        for channel in rows {
+            bottom += zoom.height(of: channel.index)
+            if y < bottom {
+                return channel.index
+            }
+        }
+        return nil
     }
 
     /// Moves the playhead to where `x` falls along the lanes, in review.
@@ -370,6 +413,7 @@ private struct TrackCanvas: View {
     let rows: [Channel]
     let stretch: ClosedRange<UInt64>?
     let heights: [CGFloat]
+    let selected: UInt16?
 
     private var reviewing: Bool { snapshot.review != nil }
 
@@ -394,6 +438,11 @@ private struct TrackCanvas: View {
                     let meter = source < meters.count ? meters[source] : Meter(level: 0, peakHold: 0)
                     let lane = tracks.flatMap { source < $0.lanes.count ? $0.lanes[source] : nil }
                     let rect = CGRect(x: 0, y: top, width: size.width, height: height)
+                    if channel.index == selected {
+                        context.fill(Path(CGRect(x: 0, y: top, width: headerWidth, height: height)), with: .color(Pro.selected))
+                        let lane = CGRect(x: headerWidth + 1, y: top, width: size.width - headerWidth - 1, height: height)
+                        context.fill(Path(lane), with: .color(Pro.selectedLane))
+                    }
                     drawRow(meter, lane, shift: tracks?.shift ?? 0, drawn: drawn, in: rect, on: &context)
                     top += height
                 }
@@ -634,7 +683,11 @@ private struct TakeRuler: View {
         let end = CGFloat(take.endColumn + 1) * columnWidth - shift
         let block = CGRect(x: start, y: timeBand + 2, width: max(end - start, 2), height: size.height - timeBand - 5)
         let color = takeColor(take.color)
-        context.fill(Path(roundedRect: block, cornerRadius: 3), with: .color(color.opacity(0.85)))
+        let current = take.segment == snapshot.playheadSegment
+        context.fill(Path(roundedRect: block, cornerRadius: 3), with: .color(color.opacity(current ? 1 : 0.85)))
+        if current {
+            context.stroke(Path(roundedRect: block.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 3), with: .color(.white), lineWidth: 1.5)
+        }
         var label = context
         label.clip(to: Path(block.insetBy(dx: 4, dy: 0)))
         label.draw(

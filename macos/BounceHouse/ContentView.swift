@@ -58,7 +58,10 @@ struct SessionView: View {
             HStack(spacing: 0) {
                 tracks
                 if model.showingTakes {
-                    TakesList(takes: snapshot.takes, unnamed: snapshot.unnamed, reviewing: snapshot.review != nil)
+                    TakesList(
+                        takes: snapshot.takes, unnamed: snapshot.unnamed, reviewing: snapshot.review != nil,
+                        current: snapshot.playheadSegment
+                    )
                     .background(Pro.inspector)
                     .paneEdge()
                     .frame(width: takesWidth)
@@ -231,10 +234,16 @@ struct TakesList: View {
     /// Clicking a row jumps to its start once there's a recording to
     /// jump around.
     let reviewing: Bool
+    /// The row the playhead is in, lit up.
+    let current: UInt64?
     @Environment(EngineModel.self) private var model
     @State private var naming: UInt64?
     @State private var merging: Merging?
     @State private var deleting: TakeRow?
+    @State private var hovered: UInt64?
+    /// The row whose menu is open, outlined until it closes.
+    @State private var menuRow: UInt64?
+    @State private var menus = MenuWatch()
 
     /// A merge waiting on the question that says what it will do.
     private struct Merging {
@@ -283,6 +292,10 @@ struct TakesList: View {
                 empty
             }
         }
+        .onAppear {
+            menus.watch { menuRow = hovered } closed: { menuRow = nil }
+        }
+        .onDisappear { menus.stop() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !takes.isEmpty {
                 footer
@@ -409,10 +422,28 @@ struct TakesList: View {
             case .unnamed(let segment): unnamedRow(segment)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 6)
         .padding(.vertical, 5)
+        .background {
+            if row.id == current {
+                RoundedRectangle(cornerRadius: 6).fill(Pro.selected)
+            }
+        }
+        .overlay {
+            if row.id == menuRow {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: 2)
+            }
+        }
+        .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .onTapGesture { seek(row.id) }
+        .onHover { inside in
+            if inside {
+                hovered = row.id
+            } else if hovered == row.id {
+                hovered = nil
+            }
+        }
     }
 
     private func editing(_ row: UInt64) -> Binding<Bool> {

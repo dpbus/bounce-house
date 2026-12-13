@@ -20,6 +20,9 @@ enum Pro {
     static let settingsWindow = Color(.displayP3, red: 30 / 255, green: 30 / 255, blue: 30 / 255)
     static let settingsBox = Color(.displayP3, red: 37 / 255, green: 37 / 255, blue: 37 / 255)
     static let settingsBorder = Color(.displayP3, red: 64 / 255, green: 64 / 255, blue: 64 / 255)
+    /// Lightens what's selected or playing: a row, a track's header.
+    static let selected = Color(.sRGB, white: 1, opacity: 0.09)
+    static let selectedLane = Color(.sRGB, white: 1, opacity: 0.04)
     static let record = Color(red: 0.95, green: 0.23, blue: 0.2)
     static let play = Color(red: 0.2, green: 0.66, blue: 0.32)
 }
