@@ -29,7 +29,11 @@ private func dbFraction(_ db: CGFloat) -> CGFloat {
 }
 
 func windowLabel(_ secs: UInt64) -> String {
-    secs < 60 ? "\(secs) s" : "\(secs / 60) min"
+    switch secs {
+    case ..<60: "\(secs) s"
+    case _ where secs.isMultiple(of: 60): "\(secs / 60) min"
+    default: String(format: "%d:%02d", secs / 60, secs % 60)
+    }
 }
 
 /// Successive takes step around the hue wheel by the golden angle, so

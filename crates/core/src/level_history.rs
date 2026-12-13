@@ -5,6 +5,7 @@ const MAX_HISTORY_SECS: usize = 1800;
 const LEVEL_HISTORY_CAPACITY_HINT: usize = MAX_HISTORY_SECS * 100;
 
 pub const WAVEFORM_WINDOWS_SECS: &[u64] = &[10, 30, 60, 300, 1800];
+const SHORTEST_WINDOW_SECS: u64 = 5;
 
 const FLOOR_DB: f32 = -60.0;
 const QUANTUM_DB: f32 = 0.25;
@@ -127,10 +128,10 @@ impl LevelHistory {
     }
 
     /// Shows the last `secs`, if it's one of `WAVEFORM_WINDOWS_SECS`.
+    /// Shows the last `secs`, kept between 5 seconds and as far back as
+    /// the history goes.
     pub fn set_window(&mut self, secs: u64) {
-        if WAVEFORM_WINDOWS_SECS.contains(&secs) {
-            self.window_secs = secs;
-        }
+        self.window_secs = secs.clamp(SHORTEST_WINDOW_SECS, MAX_HISTORY_SECS as u64);
     }
 
     pub fn window_secs(&self) -> u64 {
@@ -219,11 +220,13 @@ mod tests {
     }
 
     #[test]
-    fn set_window_ignores_lengths_it_doesnt_offer() {
+    fn set_window_keeps_within_the_history() {
         let mut history = LevelHistory::new(1);
-        history.set_window(300);
-        assert_eq!(history.window_secs(), 300);
         history.set_window(42);
-        assert_eq!(history.window_secs(), 300);
+        assert_eq!(history.window_secs(), 42);
+        history.set_window(1);
+        assert_eq!(history.window_secs(), SHORTEST_WINDOW_SECS);
+        history.set_window(100_000);
+        assert_eq!(history.window_secs(), MAX_HISTORY_SECS as u64);
     }
 }

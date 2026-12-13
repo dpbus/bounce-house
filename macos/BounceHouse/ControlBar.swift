@@ -1,11 +1,44 @@
 import SwiftUI
 
-private let displayFill = Color(red: 0.11, green: 0.12, blue: 0.14)
-private let displayInk = Color(white: 0.92)
-private let displayLabel = Color(white: 0.5)
+private let displayFill = Pro.lcd
+private let displayInk = Pro.lcdInk
+private let displayLabel = Pro.lcdLabel
 
-/// A transport key: a dark square that lights in `lit` while its mode
-/// is on, like a console's.
+let transportKeyDiameter: CGFloat = 32
+/// Between keys, and between a key and its capsule's edge.
+let transportKeyGap: CGFloat = 4
+
+/// Stop, pause and record drawn as shapes rather than symbols, which
+/// sit on a text baseline and so a little low in their circles.
+/// Each glyph sits in the same square, so every key's circle is the
+/// same size.
+enum TransportGlyph {
+    private static let side: CGFloat = 18
+
+    static var stop: some View {
+        RoundedRectangle(cornerRadius: 2.5)
+            .frame(width: 14, height: 14)
+            .frame(width: side, height: side)
+    }
+
+    static var pause: some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 1.5).frame(width: 5, height: 15)
+            RoundedRectangle(cornerRadius: 1.5).frame(width: 5, height: 15)
+        }
+        .frame(width: side, height: side)
+    }
+
+    static var record: some View {
+        Circle()
+            .frame(width: 16, height: 16)
+            .frame(width: side, height: side)
+    }
+}
+
+/// A transport key: a glyph in a circle that shows on hover
+/// and fills with `lit` while its mode is on. Keys sit on a flat capsule
+/// `transportKeyGap` apart and inset by the same gap.
 struct TransportKey: ButtonStyle {
     var glyph: Color = .white
     var lit: Color?
@@ -19,24 +52,31 @@ struct TransportKey: ButtonStyle {
         let glyph: Color
         let lit: Color?
         @Environment(\.isEnabled) private var enabled
+        @State private var hovering = false
 
         var body: some View {
             configuration.label
                 .labelStyle(.iconOnly)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(lit == nil ? glyph : .white)
-                .opacity(enabled || lit != nil ? 1 : 0.3)
-                .frame(width: 36, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(lit ?? Color(white: configuration.isPressed ? 0.32 : 0.22))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(.black.opacity(0.4), lineWidth: 1)
-                )
-                .contentShape(Rectangle())
+                .opacity(enabled || lit != nil ? 1 : 0.35)
+                .frame(width: transportKeyDiameter, height: transportKeyDiameter)
+                .background(Circle().fill(lit ?? .white.opacity(highlight)))
+                .contentShape(Circle())
+                .onHover { hovering = $0 }
         }
+
+        private var highlight: Double {
+            guard enabled else { return 0 }
+            if configuration.isPressed { return 0.18 }
+            return hovering ? 0.1 : 0
+        }
+    }
+}
+
+extension View {
+    func transportKey(glyph: Color = .white, lit: Color? = nil) -> some View {
+        buttonStyle(TransportKey(glyph: glyph, lit: lit))
     }
 }
 
@@ -45,8 +85,10 @@ struct StopKey: View {
     @Environment(EngineModel.self) private var model
 
     var body: some View {
-        Button("Stop", systemImage: "stop.fill") { model.confirmingStop = true }
-            .buttonStyle(TransportKey())
+        Button { model.confirmingStop = true } label: {
+            Label { Text("Stop") } icon: { TransportGlyph.stop }
+        }
+            .transportKey()
             .disabled(!rolling)
             .help("Stop recording")
     }
@@ -60,8 +102,10 @@ struct PauseKey: View {
     private var paused: Bool { snapshot.transport == .paused }
 
     var body: some View {
-        Button(paused ? "Resume" : "Pause", systemImage: "pause.fill") { model.togglePause() }
-            .buttonStyle(TransportKey(lit: paused ? .orange : nil))
+        Button { model.togglePause() } label: {
+            Label { Text(paused ? "Resume" : "Pause") } icon: { TransportGlyph.pause }
+        }
+            .transportKey(lit: paused ? .orange : nil)
             .disabled(!rolling)
             .help(paused ? "Resume recording" : "Pause recording")
     }
@@ -74,19 +118,20 @@ struct RecordKey: View {
     /// Bright while recording, and still lit but dim while paused.
     private var lit: Color? {
         switch snapshot.transport {
-        case .recording: Color(red: 0.86, green: 0.16, blue: 0.13)
+        case .recording: Pro.record
         case .paused: Color(red: 0.45, green: 0.1, blue: 0.09)
         case .idle, .playing: nil
         }
     }
 
     var body: some View {
-        Button("Record", systemImage: "circle.fill") { model.record() }
-            .buttonStyle(TransportKey(
-                glyph: Color(red: 1, green: 0.27, blue: 0.23),
-                lit: lit
-            ))
-            .disabled(snapshot.transport != .idle || snapshot.input == nil)
+        Button {
+            if snapshot.transport == .idle { model.record() }
+        } label: {
+            Label { Text("Record") } icon: { TransportGlyph.record }
+        }
+        .transportKey(glyph: Pro.record, lit: lit)
+        .disabled(lit == nil && (snapshot.transport != .idle || snapshot.input == nil))
             .help("Record the armed inputs")
     }
 }
@@ -100,7 +145,7 @@ struct SeekKey: View {
 
     var body: some View {
         Button(title, systemImage: symbol) { model.seek(to) }
-            .buttonStyle(TransportKey())
+            .transportKey()
             .help(title)
     }
 }
@@ -112,8 +157,8 @@ struct PlayKey: View {
     private var playing: Bool { snapshot.transport == .playing }
 
     var body: some View {
-        Button(playing ? "Pause" : "Play", systemImage: "play.fill") { model.togglePlayback() }
-            .buttonStyle(TransportKey(lit: playing ? Color(red: 0.2, green: 0.62, blue: 0.3) : nil))
+        Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") { model.togglePlayback() }
+            .transportKey(lit: playing ? Pro.play : nil)
             .help(playing ? "Pause" : "Play from the playhead")
     }
 }
@@ -137,7 +182,7 @@ struct ControlDisplay: View {
     var body: some View {
         HStack(spacing: 0) {
             TimelineView(.animation(minimumInterval: 0.05)) { _ in
-                field(clockText(engine?.clockMillis() ?? 0), "HR   MIN   SEC", size: 22)
+                clockField(clockText(engine?.clockMillis() ?? 0))
             }
             .frame(width: 150)
             divider
@@ -149,8 +194,8 @@ struct ControlDisplay: View {
         }
         .padding(.vertical, 3)
         .padding(.horizontal, 6)
-        .background(displayFill, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+        .background(displayFill, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.06), lineWidth: 1))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }
@@ -162,6 +207,22 @@ struct ControlDisplay: View {
                 .foregroundStyle(ink)
                 .lineLimit(1)
             Text(label)
+                .font(.system(size: 8, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(displayLabel)
+        }
+    }
+
+    /// Leading zeros dimmed.
+    private func clockField(_ time: String) -> some View {
+        let lead = time.prefix { "0:".contains($0) }.count
+        let dim = min(lead, time.count - 3)
+        let font = Font.system(size: 22, weight: .medium, design: .rounded).monospacedDigit()
+        return VStack(spacing: 0) {
+            Text("\(Text(time.prefix(dim)).foregroundStyle(Pro.lcdDim))\(Text(time.dropFirst(dim)).foregroundStyle(displayInk))")
+                .font(font)
+                .lineLimit(1)
+            Text("HR   MIN   SEC")
                 .font(.system(size: 8, weight: .semibold))
                 .tracking(0.6)
                 .foregroundStyle(displayLabel)

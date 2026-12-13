@@ -1,0 +1,22 @@
+import SwiftUI
+
+/// The neutral dark grays of a pro audio app.
+enum Pro {
+    static let toolbar = Color(.sRGB, white: 39 / 255)
+    static let header = Color(.sRGB, white: 0.155)
+    static let lane = Color(.sRGB, white: 20 / 255)
+    static let grid = Color(.sRGB, white: 0.145)
+    static let rowLine = Color(.sRGB, white: 0.165)
+    static let ruler = Color(.sRGB, white: 0.15)
+    static let rulerInk = Color(.sRGB, white: 0.72)
+    static let control = Color(.sRGB, white: 0.25)
+    static let controlInk = Color(.sRGB, white: 0.78)
+    static let capsule = Color(.sRGB, white: 0.21)
+    static let lcd = Color(.sRGB, white: 0.075)
+    static let lcdInk = Color(.sRGB, white: 0.9)
+    static let lcdDim = Color(.sRGB, white: 0.3)
+    static let lcdLabel = Color(.sRGB, white: 0.5)
+    static let inspector = Color(.sRGB, white: 0.15)
+    static let record = Color(red: 0.95, green: 0.23, blue: 0.2)
+    static let play = Color(red: 0.2, green: 0.66, blue: 0.32)
+}

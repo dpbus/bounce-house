@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The session's window. Closing it once nothing is recording closes
 /// the session and goes back to the welcome window.
+
 struct SessionWindow: View {
     @Environment(EngineModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -41,77 +42,21 @@ struct SessionView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            if let engine = model.engine, !snapshot.channels.isEmpty || snapshot.review != nil {
-                TracksView(
-                    engine: engine,
-                    snapshot: snapshot,
-                    rolling: rolling,
-                    toggleArmed: model.toggleArmed,
-                    setWindow: model.setWaveformWindow,
-                    windows: model.waveformWindows,
-                    seek: { model.seek(.millis(millis: $0)) }
-                )
-            }
-            if let message = model.message {
-                MessageBar(message: message) { model.message = nil }
-            }
+            controlBar
+            tracks
+                .inspector(isPresented: $showingTakes) {
+                    TakesList(takes: snapshot.takes)
+                        .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
+                }
         }
         .navigationTitle(snapshot.session ?? "Bounce House")
         .navigationSubtitle(subtitle)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
-            if snapshot.review != nil {
-                ToolbarItem(placement: .principal) {
-                    SeekKey(title: "Go to Start", symbol: "backward.end.fill", to: .start)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .principal) {
-                    SeekKey(title: "Previous Marker", symbol: "backward.fill", to: .previousMarker)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .principal) {
-                    PlayKey(snapshot: snapshot)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .principal) {
-                    SeekKey(title: "Next Marker", symbol: "forward.fill", to: .nextMarker)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .principal) {
-                    StopKey(rolling: rolling)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .principal) {
-                    PauseKey(snapshot: snapshot, rolling: rolling)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .principal) {
-                    RecordKey(snapshot: snapshot)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-            ToolbarItem(placement: .principal) {
-                ControlDisplay(engine: model.engine, snapshot: snapshot)
-                    .padding(.leading, 10)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarItemGroup(placement: .primaryAction) {
-                if snapshot.review == nil {
-                    TextField("Take name", text: $takeName)
-                        .frame(width: 160)
-                        .onSubmit(markTake)
-                        .disabled(!rolling)
-                    Button("Mark Take", systemImage: "flag", action: markTake)
-                        .disabled(!rolling || takeName.trimmingCharacters(in: .whitespaces).isEmpty)
-                        .help("End a take here, named as typed")
-                }
+            ToolbarItem(placement: .primaryAction) {
                 Button("Takes", systemImage: "sidebar.right") { showingTakes.toggle() }
                     .help(showingTakes ? "Hide takes" : "Show takes")
             }
-        }
-        .inspector(isPresented: $showingTakes) {
-            TakesList(takes: snapshot.takes)
-                .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
         }
         .confirmationDialog(
             "Stop recording?",
@@ -121,6 +66,82 @@ struct SessionView: View {
         } message: {
             Text("A session records once. To record again, start a new session.")
         }
+    }
+
+    private var tracks: some View {
+        VStack(spacing: 0) {
+            if let engine = model.engine, !snapshot.channels.isEmpty || snapshot.review != nil {
+                TracksView(
+                    engine: engine,
+                    snapshot: snapshot,
+                    rolling: rolling,
+                    toggleArmed: model.toggleArmed,
+                    setWindow: model.setWaveformWindow,
+                    seek: { model.seek(.millis(millis: $0)) },
+                    zoom: model.zoom
+                )
+            }
+            if let message = model.message {
+                MessageBar(message: message) { model.message = nil }
+            }
+        }
+    }
+
+    /// The control bar: the transport, the display in the exact
+    /// middle of the window, and the take being named. The two sides
+    /// share the width left over equally, which is what centers it.
+    private var controlBar: some View {
+        HStack(spacing: 14) {
+            HStack {
+                Spacer(minLength: 0)
+                transport
+            }
+            .frame(maxWidth: .infinity)
+            ControlDisplay(engine: model.engine, snapshot: snapshot)
+            HStack(spacing: 8) {
+                if snapshot.review == nil {
+                    TextField("Take name", text: $takeName)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .frame(width: 200, height: 32)
+                        .background(Pro.capsule, in: Capsule())
+                        .onSubmit(markTake)
+                        .disabled(!rolling)
+                        .accessibilityLabel("Take name")
+                    Button("Mark Take", systemImage: "flag.fill", action: markTake)
+                        .transportKey()
+                        .disabled(!rolling || takeName.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .help("End a take here, named as typed")
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Pro.toolbar)
+        .overlay(alignment: .bottom) {
+            Color.black.opacity(0.7).frame(height: 1)
+        }
+    }
+
+    /// The transport, in its own capsule.
+    private var transport: some View {
+        HStack(spacing: transportKeyGap) {
+            if snapshot.review != nil {
+                SeekKey(title: "Go to Start", symbol: "backward.end.fill", to: .start)
+                SeekKey(title: "Previous Marker", symbol: "backward.fill", to: .previousMarker)
+                PlayKey(snapshot: snapshot)
+                SeekKey(title: "Next Marker", symbol: "forward.fill", to: .nextMarker)
+            } else {
+                StopKey(rolling: rolling)
+                PauseKey(snapshot: snapshot, rolling: rolling)
+                RecordKey(snapshot: snapshot)
+            }
+        }
+        .padding(transportKeyGap)
+        .background(Pro.capsule, in: Capsule())
+        .accessibilityElement(children: .contain)
     }
 
     private var subtitle: String {

@@ -10,9 +10,8 @@ use bounce_core::audio::DeviceInfo;
 use bounce_core::availability::Unavailable;
 use bounce_core::dispatch::{Action, dispatch};
 use bounce_core::last_used::LastUsed;
-use bounce_core::level_history::WAVEFORM_WINDOWS_SECS;
 use bounce_core::mode::TransportMode;
-use bounce_core::peak_map::ScanStatus;
+use bounce_core::peak_map::{PeakMap, ScanStatus};
 use bounce_core::player::Seek as CoreSeek;
 use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
@@ -529,15 +528,24 @@ impl AppEngine {
         })
     }
 
-    /// Every track of the finished recording `columns` wide, or nothing
-    /// outside review.
-    pub fn review_tracks(&self, columns: u32) -> Option<ReviewTracks> {
+    /// Every track of the finished recording from `start_millis` to
+    /// `end_millis`, `columns` wide, or nothing outside review.
+    pub fn review_tracks(
+        &self,
+        columns: u32,
+        start_millis: u64,
+        end_millis: u64,
+    ) -> Option<ReviewTracks> {
         let app = self.engine.lock();
         let peaks = app.player()?.peaks.peaks();
         let session = app.session()?;
         let timeline = session.timeline();
+        let rate = u64::from(session.sample_rate().0);
+        let length = session.end_sample().unwrap_or(0);
+        let start = (start_millis * rate / 1000).min(length);
         let layout = ReviewLayout {
-            end: session.end_sample().unwrap_or(0).max(1),
+            start,
+            end: (end_millis * rate / 1000).clamp(start + 1, length.max(start + 1)),
             columns: u64::from(columns.max(1)),
         };
         let lanes = session
@@ -548,7 +556,7 @@ impl AppEngine {
                     .map(|c| {
                         peaks
                             .track(track.index)
-                            .and_then(|map| map.peak_between(layout.samples(c)))
+                            .and_then(|map| level_over(map, layout.samples(c)))
                             .unwrap_or(-1.0)
                     })
                     .collect();
@@ -563,6 +571,7 @@ impl AppEngine {
             markers: timeline
                 .markers()
                 .iter()
+                .filter(|m| layout.shows(m.sample))
                 .map(|m| WaveMarker {
                     column: layout.column(m.sample),
                     take_color: timeline.marker_color_index(m.sample),
@@ -570,11 +579,6 @@ impl AppEngine {
                 .collect(),
             takes: review_takes(timeline, &layout),
         })
-    }
-
-    /// The lengths the live waveform can show, shortest first.
-    pub fn waveform_windows(&self) -> Vec<u64> {
-        WAVEFORM_WINDOWS_SECS.to_vec()
     }
 
     pub fn set_waveform_window(&self, secs: u64) -> Result<(), EngineError> {
@@ -623,26 +627,58 @@ fn millis(sample: u64, session: &Session) -> u64 {
     sample * 1000 / u64::from(session.sample_rate().0).max(1)
 }
 
-/// The whole recording squeezed into `columns`, start to end.
+/// The stretch of the recording in view, spread across `columns`.
 struct ReviewLayout {
+    start: u64,
     end: u64,
     columns: u64,
 }
 
 impl ReviewLayout {
+    fn span(&self) -> u64 {
+        self.end - self.start
+    }
+
     fn samples(&self, column: u64) -> std::ops::Range<u64> {
-        column * self.end / self.columns..((column + 1) * self.end).div_ceil(self.columns)
+        let from = self.start + column * self.span() / self.columns;
+        let to = self.start + ((column + 1) * self.span()).div_ceil(self.columns);
+        from..to
+    }
+
+    fn shows(&self, sample: u64) -> bool {
+        (self.start..=self.end).contains(&sample)
     }
 
     fn column(&self, sample: u64) -> u32 {
-        (sample.min(self.end) * self.columns / self.end).min(self.columns - 1) as u32
+        let offset = sample.clamp(self.start, self.end) - self.start;
+        (offset * self.columns / self.span()).min(self.columns - 1) as u32
     }
+}
+
+/// The loudest peak across `samples`, or, when they're narrower than
+/// the map's buckets, a blend of the two nearest so a close zoom curves
+/// instead of stepping.
+fn level_over(map: &PeakMap, samples: std::ops::Range<u64>) -> Option<f32> {
+    let bucket = u64::from(map.bucket_samples());
+    if samples.end - samples.start >= bucket {
+        return map.peak_between(samples);
+    }
+    let peaks = map.peaks();
+    let middle = (samples.start + samples.end) / 2;
+    if middle / bucket >= peaks.len() as u64 {
+        return None;
+    }
+    let at = (middle as f64 / bucket as f64 - 0.5).max(0.0);
+    let i = at as usize;
+    let next = peaks.get(i + 1).unwrap_or(&peaks[i]);
+    Some(peaks[i] + (next - peaks[i]) * (at - i as f64) as f32)
 }
 
 fn review_takes(timeline: &Timeline, layout: &ReviewLayout) -> Vec<TakeSpan> {
     timeline
         .takes()
         .iter()
+        .filter(|t| t.end_sample > layout.start && t.start_sample < layout.end)
         .map(|t| TakeSpan {
             start_column: layout.column(t.start_sample),
             end_column: layout.column(t.end_sample),

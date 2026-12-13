@@ -13,6 +13,7 @@ final class EngineModel {
     /// While the devices are being asked what they are, which a stalled
     /// one can stretch out.
     private(set) var findingInputs = false
+    let zoom = LaneZoom()
     private(set) var snapshot: Snapshot?
     private(set) var recentSessions: [PastSession] = []
     var selectedInput: String?
@@ -42,8 +43,16 @@ final class EngineModel {
     }
 
     private func refresh() {
-        guard let fresh = engine?.snapshot(), fresh != snapshot else { return }
-        snapshot = fresh
+        guard let fresh = engine?.snapshot() else { return }
+        if fresh.session != snapshot?.session {
+            zoom.reset()
+        }
+        if fresh != snapshot {
+            snapshot = fresh
+        }
+        if fresh.transport == .playing, let review = fresh.review, let engine {
+            zoom.follow(engine.clockMillis(), length: review.lengthMillis)
+        }
     }
 
     /// Asked fresh rather than from `snapshot`, which can be a tenth of
@@ -147,7 +156,18 @@ final class EngineModel {
         activity = nil
     }
 
-    var waveformWindows: [UInt64] { engine?.waveformWindows() ?? [] }
+
+    /// Zooms review in or out, or live steps to a shorter or longer
+    /// window.
+    func zoomLanes(in zoomingIn: Bool) {
+        guard let snapshot else { return }
+        if let review = snapshot.review {
+            let anchor = zoom.anchor(at: engine?.clockMillis() ?? 0, length: review.lengthMillis)
+            zoom.zoom(by: zoomingIn ? 0.5 : 2, around: anchor, length: review.lengthMillis)
+        } else if let window = snapshot.waveformWindowSecs {
+            setWaveformWindow(zoomingIn ? window / 2 : window * 2)
+        }
+    }
 
     func setWaveformWindow(_ secs: UInt64) {
         perform { try engine?.setWaveformWindow(secs: secs) }

@@ -22,12 +22,16 @@ struct BounceHouseApp: App {
                 .environment(delegate.model)
                 .preferredColorScheme(.dark)
         }
+        .windowToolbarStyle(.unifiedCompact)
         .defaultSize(width: 1200, height: 760)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         .commands {
             CommandGroup(replacing: .newItem) {
                 NewSessionCommand(model: delegate.model)
+            }
+            CommandGroup(after: .toolbar) {
+                ZoomCommands(model: delegate.model)
             }
             CommandMenu("Transport") {
                 TransportCommands(model: delegate.model)
@@ -94,6 +98,33 @@ struct TransportCommands: View {
         Button("Stop") { model.confirmingStop = true }
             .keyboardShortcut(".")
             .disabled(reviewing)
+    }
+}
+
+/// View › Zoom.
+struct ZoomCommands: View {
+    let model: EngineModel
+
+    private var inSession: Bool { model.snapshot?.session != nil }
+
+    var body: some View {
+        Divider()
+        Button("Zoom In") { model.zoomLanes(in: true) }
+            .keyboardShortcut(.rightArrow, modifiers: .command)
+            .disabled(!inSession)
+        Button("Zoom Out") { model.zoomLanes(in: false) }
+            .keyboardShortcut(.leftArrow, modifiers: .command)
+            .disabled(!inSession)
+        Button("Zoom to Fit") { model.zoom.reset() }
+            .keyboardShortcut("z", modifiers: [])
+            .disabled(model.snapshot?.review == nil || model.zoom.fitsAll)
+        Button("Taller Tracks") { model.zoom.taller(true) }
+            .keyboardShortcut(.downArrow, modifiers: .command)
+            .disabled(!inSession)
+        Button("Shorter Tracks") { model.zoom.taller(false) }
+            .keyboardShortcut(.upArrow, modifiers: .command)
+            .disabled(!inSession)
+        Divider()
     }
 }
 

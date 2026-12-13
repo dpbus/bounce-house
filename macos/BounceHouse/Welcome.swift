@@ -12,9 +12,9 @@ struct WelcomeView: View {
         HStack(spacing: 0) {
             newSession
             if model.startupError == nil {
-                Divider()
                 RecentSessions(sessions: model.recentSessions, open: open)
                     .frame(width: 300)
+                    .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
             }
         }
         .frame(height: 440)
