@@ -73,6 +73,9 @@ struct SessionView: View {
                     .help(model.showingTakes ? "Hide takes (L)" : "Show takes (L)")
             }
         }
+        .sheet(isPresented: $model.choosingChannels) {
+            ChannelsSheet(model: model)
+        }
         .confirmationDialog(
             "Stop recording?",
             isPresented: $model.confirmingStop
@@ -90,16 +93,35 @@ struct SessionView: View {
                     engine: engine,
                     snapshot: snapshot,
                     rolling: rolling,
-                    toggleArmed: model.toggleArmed,
+                    addChannels: model.canChooseChannels ? { model.choosingChannels = true } : nil,
+                    remove: model.toggleArmed,
+                    setLabel: model.setLabel,
                     setWindow: model.setWaveformWindow,
                     seek: { model.seek(.millis(millis: $0)) },
                     rename: model.renameTake,
                     zoom: model.zoom
                 )
+                .overlay {
+                    if snapshot.review == nil, !snapshot.channels.contains(where: \.armed) {
+                        noChannels
+                            .padding(.leading, headerWidth + 1)
+                            .padding(.top, rulerHeight + 1)
+                    }
+                }
             }
             if let message = model.message {
                 MessageBar(message: message) { model.message = nil }
             }
+        }
+    }
+
+    private var noChannels: some View {
+        ContentUnavailableView {
+            Label("No Channels", systemImage: "waveform")
+        } description: {
+            Text("Add the inputs you want to record.")
+        } actions: {
+            Button("Add Channels…") { model.choosingChannels = true }
         }
     }
 
@@ -305,20 +327,22 @@ struct TakesList: View {
 /// clicking away keeps it only if it was changed; Escape keeps nothing.
 struct TakeNamer: View {
     let name: String
+    var prompt = "Take name"
     let commit: (String) -> Void
     @State private var typed: String
     @State private var done = false
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(name: String, commit: @escaping (String) -> Void) {
+    init(name: String, prompt: String = "Take name", commit: @escaping (String) -> Void) {
         self.name = name
+        self.prompt = prompt
         self.commit = commit
         _typed = State(initialValue: name)
     }
 
     var body: some View {
-        TextField("Take name", text: $typed)
+        TextField(prompt, text: $typed)
             .textFieldStyle(.roundedBorder)
             .frame(width: 220)
             .focused($focused)

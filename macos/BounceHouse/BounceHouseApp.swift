@@ -33,6 +33,11 @@ struct BounceHouseApp: App {
             CommandGroup(after: .toolbar) {
                 ZoomCommands(model: delegate.model)
             }
+            CommandMenu("Track") {
+                Button("Add Channels…") { delegate.model.choosingChannels = true }
+                    .keyboardShortcut("c", modifiers: [])
+                    .disabled(!delegate.model.canChooseChannels)
+            }
             CommandMenu("Transport") {
                 TransportCommands(model: delegate.model)
             }

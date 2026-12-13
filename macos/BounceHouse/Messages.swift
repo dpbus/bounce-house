@@ -19,7 +19,7 @@ extension Refusal {
         case .paused: "Recording is paused."
         case .notPaused: "Recording isn't paused."
         case .alreadyRecorded: "This session is already recorded. Start a new session to record again."
-        case .nothingArmed: "Arm at least one input to record."
+        case .nothingArmed: "Add a channel to record."
         case .noSegments: "Mark a take first."
         case .noMarkerToRemove: "There's no marker to remove."
         case .notOnMarker: "The playhead isn't on a marker."

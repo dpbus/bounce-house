@@ -16,6 +16,8 @@ final class EngineModel {
     let zoom = LaneZoom()
     /// The takes list beside the tracks, which L toggles as in the TUI.
     var showingTakes = true
+    /// The sheet of every input, to add or name, on the TUI's C.
+    var choosingChannels = false
     /// The take or segment whose name is being asked for.
     var naming: NamingTarget?
     private(set) var snapshot: Snapshot?
@@ -98,6 +100,8 @@ final class EngineModel {
         do {
             try await Task.detached { try engine.startSession(input: input) }.value
             message = nil
+            refresh()
+            choosingChannels = snapshot?.channels.contains(where: \.armed) == false
             return true
         } catch let EngineError.InputUnavailable(why) {
             message = "Couldn't open \(input): \(why)."
@@ -140,8 +144,19 @@ final class EngineModel {
         perform { try engine?.seek(to: to) }
     }
 
+    /// Live, before recording: the only time the channels can change.
+    var canChooseChannels: Bool {
+        guard let snapshot, snapshot.session != nil, snapshot.review == nil else { return false }
+        return snapshot.transport == .idle
+    }
+
     func toggleArmed(_ channel: UInt16) {
         perform { try engine?.toggleArmed(channel: channel) }
+    }
+
+    func setLabel(_ channel: UInt16, _ label: String) {
+        let name = label.trimmingCharacters(in: .whitespaces)
+        perform { try engine?.setLabel(channel: channel, label: name.isEmpty ? nil : name) }
     }
 
     func record() {

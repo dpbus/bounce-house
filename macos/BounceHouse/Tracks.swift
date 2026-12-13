@@ -1,11 +1,10 @@
 import SwiftUI
 
 let headerWidth: CGFloat = 250
-private let rulerHeight: CGFloat = 30
+let rulerHeight: CGFloat = 30
 private let columnWidth: CGFloat = 2
 private let meterWidth: CGFloat = 64
-/// Rows at least this tall put the record-arm key and meter on a line
-/// under the name.
+/// Rows at least this tall put the meter on a line under the name.
 private let twoLineHeight: CGFloat = 46
 private let nameInset: CGFloat = 44
 
@@ -13,9 +12,9 @@ private let separator = Color.black.opacity(0.7)
 private let recordingRegion = Color.red
 private let recordedRegion = Color(red: 0.25, green: 0.47, blue: 0.85)
 
-/// One row per input: its header (number, name, record-arm, meter) and a
-/// lane of its waveform, under a ruler of the takes in view. Live, the
-/// lanes scroll through the inputs' recent past; once recorded, they
+/// One row per added input: its header (number, name, meter) and a lane
+/// of its waveform, under a ruler of the takes in view. Live, the lanes
+/// scroll through the inputs' recent past; once recorded, they
 /// hold the whole recording, with a playhead to click anywhere along.
 /// Everything that moves is drawn by two canvases; the controls on top
 /// of them never redraw per frame.
@@ -23,7 +22,10 @@ struct TracksView: View {
     let engine: AppEngine
     let snapshot: Snapshot
     let rolling: Bool
-    let toggleArmed: (UInt16) -> Void
+    /// Opens the channels sheet, while they can still change.
+    let addChannels: (() -> Void)?
+    let remove: (UInt16) -> Void
+    let setLabel: (UInt16, String) -> Void
     let setWindow: (UInt64) -> Void
     let seek: (UInt64) -> Void
     let rename: (String, String) -> Void
@@ -35,7 +37,8 @@ struct TracksView: View {
     /// began.
     @State private var pinchStart: Double?
 
-    private var rows: [Channel] { snapshot.review?.tracks ?? snapshot.channels }
+    /// Live, an input is in the session once added, which arms it.
+    private var rows: [Channel] { snapshot.review?.tracks ?? snapshot.channels.filter(\.armed) }
     private var heights: [CGFloat] { rows.map { zoom.height(of: $0.index) } }
 
     /// The stretch of the recording in view, in milliseconds.
@@ -66,11 +69,12 @@ struct TracksView: View {
                     VStack(spacing: 0) {
                         ForEach(rows, id: \.index) { channel in
                             TrackHeader(
-                                channel: channel, armable: snapshot.review == nil, rolling: rolling,
-                                twoLines: zoom.height(of: channel.index) >= twoLineHeight
-                            ) {
-                                toggleArmed(channel.index)
-                            }
+                                channel: channel,
+                                editable: snapshot.review == nil && !rolling,
+                                twoLines: zoom.height(of: channel.index) >= twoLineHeight,
+                                remove: { remove(channel.index) },
+                                rename: { setLabel(channel.index, $0) }
+                            )
                             .frame(width: headerWidth, height: zoom.height(of: channel.index))
                             .overlay(alignment: .bottom) {
                                 RowResizer(channel: channel, zoom: zoom)
@@ -162,6 +166,12 @@ struct TracksView: View {
                     Text("Reading waveforms \(percent)%")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+            }
+            if let addChannels {
+                Button("Add Channels", systemImage: "plus", action: addChannels)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Add channels (C)")
             }
         }
         .padding(.horizontal, 10)
@@ -256,24 +266,38 @@ private func columns(for laneWidth: CGFloat) -> UInt32 {
     UInt32(max(laneWidth, 0) / columnWidth)
 }
 
+/// Renamed or removed until recording starts, from its menu or by
+/// double-clicking the name.
 struct TrackHeader: View {
     let channel: Channel
-    let armable: Bool
-    let rolling: Bool
+    let editable: Bool
     let twoLines: Bool
-    let toggle: () -> Void
+    let remove: () -> Void
+    let rename: (String) -> Void
+    @State private var renaming = false
 
     var body: some View {
+        layout
+            .contentShape(Rectangle())
+            .contextMenu {
+                if editable {
+                    Button("Rename…") { renaming = true }
+                    Button("Remove") { remove() }
+                }
+            }
+            .popover(isPresented: $renaming, arrowEdge: .trailing) {
+                TakeNamer(name: channel.label ?? "", prompt: "Input \(channel.number)", commit: rename)
+            }
+    }
+
+    @ViewBuilder
+    private var layout: some View {
         if twoLines {
             HStack(spacing: 10) {
                 number
                 VStack(alignment: .leading, spacing: 0) {
                     name.frame(height: 20)
-                    HStack(spacing: 6) {
-                        if armable { armButton }
-                        Spacer()
-                    }
-                    .frame(height: 20)
+                    Color.clear.frame(height: 20)
                 }
             }
             .padding(.leading, 10)
@@ -282,7 +306,6 @@ struct TrackHeader: View {
                 number
                 name
                 Spacer(minLength: 4)
-                if armable { armButton }
                 Color.clear.frame(width: meterWidth)
             }
             .padding(.horizontal, 10)
@@ -300,26 +323,9 @@ struct TrackHeader: View {
         Text(channel.label ?? "Input \(channel.number)")
             .font(.system(size: 14, weight: .medium))
             .lineLimit(1)
-            .foregroundStyle(channel.armed || !armable ? .primary : .secondary)
-    }
-
-    private var armButton: some View {
-        Button(action: toggle) {
-                Text("R")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 20, height: 18)
-                    .foregroundStyle(channel.armed ? Color.white : Pro.controlInk)
-                    .background(
-                        channel.armed ? Pro.record : Pro.control,
-                        in: RoundedRectangle(cornerRadius: 4)
-                    )
-                    .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                if editable { renaming = true }
             }
-            .buttonStyle(.plain)
-            .disabled(rolling)
-            .help(rolling ? "Can't change while recording" : (channel.armed ? "Disarm" : "Arm for recording"))
-            .accessibilityLabel("Record-arm \(channel.label ?? "input \(channel.number)")")
-            .accessibilityValue(channel.armed ? "Armed" : "Not armed")
     }
 }
 
@@ -351,10 +357,11 @@ private struct TrackCanvas: View {
                 var top: CGFloat = 0
                 for (row, channel) in rows.enumerated() {
                     let height = row < heights.count ? heights[row] : 60
-                    let meter = row < meters.count ? meters[row] : Meter(level: 0, peakHold: 0)
-                    let lane = tracks.flatMap { row < $0.lanes.count ? $0.lanes[row] : nil }
+                    let source = reviewing ? row : Int(channel.index)
+                    let meter = source < meters.count ? meters[source] : Meter(level: 0, peakHold: 0)
+                    let lane = tracks.flatMap { source < $0.lanes.count ? $0.lanes[source] : nil }
                     let rect = CGRect(x: 0, y: top, width: size.width, height: height)
-                    drawRow(channel, meter, lane, in: rect, on: &context)
+                    drawRow(meter, lane, in: rect, on: &context)
                     top += height
                 }
                 guard let tracks else { return }
@@ -368,59 +375,32 @@ private struct TrackCanvas: View {
         .accessibilityHidden(true)
     }
 
-    /// Live, only the armed inputs record; a recording's tracks all were.
-    private func region(for channel: Channel) -> Color? {
-        if reviewing { return recordedRegion }
-        return channel.armed ? recordingRegion : nil
-    }
+    private var region: Color { reviewing ? recordedRegion : recordingRegion }
 
     /// The header's meter, the row's dividing line, and its lane. The
     /// backgrounds and grid are drawn under every row first.
     private func drawRow(
-        _ channel: Channel, _ meter: Meter, _ lane: Lane?,
-        in rect: CGRect, on context: inout GraphicsContext
+        _ meter: Meter, _ lane: Lane?, in rect: CGRect, on context: inout GraphicsContext
     ) {
         let (top, width, rowHeight) = (rect.minY, rect.width, rect.height)
         let laneRect = CGRect(x: headerWidth + 1, y: top, width: width - headerWidth - 1, height: rowHeight)
-        let lit = channel.armed || reviewing
         context.fill(Path(CGRect(x: 0, y: top + rowHeight - 1, width: width, height: 1)), with: .color(Pro.rowLine))
 
-        let meterRect = meterRect(in: rect)
-        var strip = context
-        strip.opacity = lit ? 1 : 0.5
-        drawMeter(meter, in: meterRect, on: &strip)
+        drawMeter(meter, in: meterRect(in: rect), on: &context)
 
         if let lane {
-            drawLane(lane, region: region(for: channel), in: laneRect.insetBy(dx: 0, dy: 3), on: &context)
+            drawLane(lane, region: region, in: laneRect.insetBy(dx: 0, dy: 3), on: &context)
         }
     }
 
-    /// Under the name, after the record-arm key, on a tall row; at the
-    /// header's end on a short one. Matches `TrackHeader`'s layout.
+    /// Under the name on a tall row; at the header's end on a short one.
+    /// Matches `TrackHeader`'s layout.
     private func meterRect(in row: CGRect) -> CGRect {
         guard row.height >= twoLineHeight else {
             return CGRect(x: headerWidth - 10 - meterWidth, y: row.midY - 3, width: meterWidth, height: 6)
         }
-        let x = nameInset + (reviewing ? 0 : 26)
+        let x = nameInset
         return CGRect(x: x, y: row.midY + 6, width: headerWidth - 14 - x, height: 8)
-    }
-
-    private func drawMeter(_ meter: Meter, in rect: CGRect, on context: inout GraphicsContext) {
-        let well = Path(roundedRect: rect, cornerRadius: 2)
-        context.fill(well, with: .color(.black.opacity(0.45)))
-        let lit = rect.width * meterFraction(meter.level)
-        var bar = context
-        bar.clip(to: Path(CGRect(x: rect.minX, y: rect.minY, width: lit, height: rect.height)))
-        bar.fill(well, with: .linearGradient(
-            meterBands,
-            startPoint: CGPoint(x: rect.minX, y: rect.midY),
-            endPoint: CGPoint(x: rect.maxX, y: rect.midY)
-        ))
-        let hold = meterFraction(meter.peakHold)
-        if hold > 0 {
-            let x = rect.minX + rect.width * hold
-            context.fill(Path(CGRect(x: x - 1, y: rect.minY, width: 2, height: rect.height)), with: .color(.white.opacity(0.9)))
-        }
     }
 
     /// Recorded stretches sit in a colored region, like a take being

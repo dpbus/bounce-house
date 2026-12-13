@@ -387,6 +387,11 @@ impl AppEngine {
         self.send(Action::ToggleArmed(channel))
     }
 
+    /// Names an input, or with `None` goes back to its number.
+    pub fn set_label(&self, channel: u16, label: Option<String>) -> Result<(), EngineError> {
+        self.send(Action::SetLabel(channel, label))
+    }
+
     pub fn start_recording(&self) -> Result<(), EngineError> {
         self.send(Action::StartRecording)
     }
