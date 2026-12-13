@@ -525,6 +525,7 @@ private struct TakeRuler: View {
     let seekToX: (CGFloat) -> Void
     let seekToTake: (String) -> Void
     @State private var takeBlocks = DrawnTakes()
+    @State private var scrubbing = false
 
     var body: some View {
         TimelineView(.animation) { frame in
@@ -538,7 +539,9 @@ private struct TakeRuler: View {
                 let drawn = CGFloat(columns) * columnWidth
                 drawTime(rulerMarks(tracks.span, width: drawn), width: size.width, on: &context)
                 takeBlocks.blocks = drawTakes(tracks.takes, shift: tracks.shift, drawn: drawn, in: size, on: context)
-                if let x = playheadX(tracks.span, millis: playhead, width: drawn) {
+                takeBlocks.playhead = playheadX(tracks.span, millis: playhead, width: drawn)
+                takeBlocks.drawn = drawn
+                if let x = takeBlocks.playhead {
                     var head = Path()
                     head.move(to: CGPoint(x: x - 6, y: 0))
                     head.addLine(to: CGPoint(x: x + 6, y: 0))
@@ -550,6 +553,7 @@ private struct TakeRuler: View {
             }
         }
         .accessibilityHidden(true)
+        .gesture(scrub)
         .onTapGesture { location in
             if let block = takeBlocks.blocks.last(where: { $0.rect.contains(location) }) {
                 seekToTake(block.id)
@@ -558,6 +562,24 @@ private struct TakeRuler: View {
             }
         }
     }
+
+    /// Dragging the playhead's handle moves it along with the pointer,
+    /// kept within the lanes in view.
+    private var scrub: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                if !scrubbing {
+                    guard let x = takeBlocks.playhead, abs(value.startLocation.x - x) <= handleReach else { return }
+                    scrubbing = true
+                }
+                seekToX(min(max(value.location.x, 0), takeBlocks.drawn))
+            }
+            .onEnded { _ in scrubbing = false }
+    }
+
+    /// How far either side of the playhead a drag can start and still
+    /// catch it: the handle's half-width and a little more.
+    private let handleReach: CGFloat = 9
 
     /// The ruler: a tall tick at each time with its number beside
     /// it, short ones between, and a line under the band.
@@ -615,8 +637,9 @@ private struct TakeRuler: View {
     }
 }
 
-/// Where the ruler last drew each take, to find the one clicked. A
-/// plain class, so drawing it doesn't redraw the view.
+/// Where the ruler last drew each take and the playhead, to find what
+/// was clicked or grabbed. A plain class, so drawing it doesn't redraw
+/// the view.
 private final class DrawnTakes {
     struct Block {
         let id: String
@@ -624,6 +647,8 @@ private final class DrawnTakes {
     }
 
     var blocks: [Block] = []
+    var playhead: CGFloat?
+    var drawn: CGFloat = 0
 }
 
 /// The lower edge of a track's header: drag it to make the track taller
