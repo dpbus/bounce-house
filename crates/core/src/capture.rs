@@ -7,6 +7,8 @@ use crate::peak_map::SessionPeaks;
 
 pub struct Capture {
     start_sample: u64,
+    /// Where on the input clock it last started or resumed.
+    running_since: u64,
     audio_input_position: Arc<AtomicU64>,
     consumer_control: ConsumerControl,
     writer: DiskWriter,
@@ -44,6 +46,7 @@ impl Capture {
 
         Self {
             start_sample,
+            running_since: start_sample,
             audio_input_position,
             consumer_control,
             writer,
@@ -77,12 +80,19 @@ impl Capture {
         };
         let now = self.audio_input_position.load(Ordering::Relaxed);
         self.total_paused_samples += now.saturating_sub(started);
+        self.running_since = now;
         self.consumer_control.resume();
         true
     }
 
     pub fn is_paused(&self) -> bool {
         self.pause_start_sample.is_some()
+    }
+
+    /// Whether audio heard at `sample` on the input clock went into the
+    /// recording, for levels that arrive a moment after they were heard.
+    pub fn records(&self, sample: u64) -> bool {
+        records(sample, self.running_since, self.pause_start_sample)
     }
 
     pub fn rel_sample_position(&self) -> u64 {
@@ -101,6 +111,10 @@ impl Capture {
     pub fn durable(&self) -> Durable {
         self.writer.durable()
     }
+}
+
+fn records(sample: u64, running_since: u64, pause_start_sample: Option<u64>) -> bool {
+    sample >= running_since && pause_start_sample.is_none_or(|paused| sample < paused)
 }
 
 fn rel_sample_position(
@@ -142,6 +156,14 @@ mod tests {
         // 3000 samples of past pause + paused again at input 9000.
         // Input drifts to 10000; rel time freezes at 9000 - 1000 - 3000.
         assert_eq!(rel_sample_position(10000, 1000, 3000, Some(9000)), 5000);
+    }
+
+    #[test]
+    fn records_only_while_running() {
+        assert!(!records(999, 1000, None));
+        assert!(records(1000, 1000, None));
+        assert!(records(3999, 1000, Some(4000)));
+        assert!(!records(4000, 1000, Some(4000)));
     }
 
     #[test]

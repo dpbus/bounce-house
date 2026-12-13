@@ -67,8 +67,8 @@ impl Recorder {
     }
 
     pub fn tick(&mut self) {
-        let recorded = self.capture.as_ref().is_some_and(|c| !c.is_paused());
         while let Ok(obs) = self.levels_consumer.pop() {
+            let recorded = self.capture.as_ref().is_some_and(|c| c.records(obs.sample));
             self.meters.observe(&obs);
             self.level_history
                 .push(obs.sample, recorded, &obs.channel_peaks);

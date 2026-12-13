@@ -414,9 +414,8 @@ private struct TrackCanvas: View {
                 x: rect.minX + CGFloat(run.lowerBound) * columnWidth, y: rect.minY,
                 width: CGFloat(run.count) * columnWidth, height: rect.height
             )
-            let shape = Path(roundedRect: region, cornerRadius: 1)
-            context.fill(shape, with: .color(fill))
-            context.stroke(shape, with: .color(.black), lineWidth: 1)
+            context.fill(Path(roundedRect: region, cornerRadius: 1), with: .color(fill))
+            context.stroke(Path(roundedRect: region.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 1), with: .color(.black), lineWidth: 1)
         }
         let heard = { (column: Int) in lane.levels[column] >= 0 }
         var recordedWave = Path()
@@ -490,7 +489,7 @@ private struct TrackCanvas: View {
 
     private func drawMarkers(_ markers: [WaveMarker], height: CGFloat, on context: inout GraphicsContext) {
         for marker in markers {
-            let x = headerWidth + 1 + CGFloat(marker.column) * columnWidth + columnWidth / 2
+            let x = headerWidth + 1 + CGFloat(marker.column) * columnWidth
             let color = marker.takeColor.map(takeColor) ?? .gray
             context.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: height)), with: .color(color.opacity(0.8)))
         }
