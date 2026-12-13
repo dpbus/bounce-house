@@ -525,7 +525,9 @@ private struct TakeRuler: View {
     let seekToX: (CGFloat) -> Void
     let seekToTake: (String) -> Void
     @State private var takeBlocks = DrawnTakes()
-    @State private var scrubbing = false
+    /// Whether the drag under way caught the playhead, decided when it
+    /// starts. Gesture state, so a cancelled drag clears it too.
+    @GestureState private var grabbed: Bool?
 
     var body: some View {
         TimelineView(.animation) { frame in
@@ -567,14 +569,14 @@ private struct TakeRuler: View {
     /// kept within the lanes in view.
     private var scrub: some Gesture {
         DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                if !scrubbing {
-                    guard let x = takeBlocks.playhead, abs(value.startLocation.x - x) <= handleReach else { return }
-                    scrubbing = true
+            .updating($grabbed) { value, grabbed, _ in
+                if grabbed == nil {
+                    grabbed = takeBlocks.playhead.map { abs(value.startLocation.x - $0) <= handleReach } ?? false
                 }
-                seekToX(min(max(value.location.x, 0), takeBlocks.drawn))
+                if grabbed == true {
+                    seekToX(min(max(value.location.x, 0), takeBlocks.drawn))
+                }
             }
-            .onEnded { _ in scrubbing = false }
     }
 
     /// How far either side of the playhead a drag can start and still

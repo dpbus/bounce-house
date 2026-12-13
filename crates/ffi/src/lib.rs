@@ -663,9 +663,16 @@ impl AppEngine {
     }
 
     /// The open session's folder of bounces, once there's one on disk.
+    /// Asks the disk only once the engine is let go, since a sleeping
+    /// drive can take seconds to answer.
     pub fn bounces_folder(&self) -> Option<String> {
-        let app = self.engine.lock();
-        let folder = app.session()?.files().bounces();
+        let folder = self
+            .engine
+            .lock()
+            .session()?
+            .files()
+            .bounces()
+            .to_path_buf();
         folder
             .is_dir()
             .then(|| folder.to_string_lossy().into_owned())
@@ -674,11 +681,15 @@ impl AppEngine {
     /// A take's MP3, once it's bounced and still there.
     pub fn bounce_file(&self, id: String) -> Option<String> {
         let take_id = uuid::Uuid::parse_str(&id).ok()?;
-        let app = self.engine.lock();
-        let take = app.session()?.timeline().take(take_id)?;
-        let path = take.bounce_path.as_ref()?;
-        (take.bounce_status == BounceStatus::Done && path.is_file())
-            .then(|| path.to_string_lossy().into_owned())
+        let path = {
+            let app = self.engine.lock();
+            let take = app.session()?.timeline().take(take_id)?;
+            if take.bounce_status != BounceStatus::Done {
+                return None;
+            }
+            take.bounce_path.clone()?
+        };
+        path.is_file().then(|| path.to_string_lossy().into_owned())
     }
 
     /// Takes the name off a take and deletes its MP3. Its markers stay,
