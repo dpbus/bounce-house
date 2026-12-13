@@ -325,6 +325,22 @@ final class EngineModel {
         !(snapshot?.takes.isEmpty ?? true)
     }
 
+    /// In review, once a take's bounce has finished or failed. Takes
+    /// still bouncing are already reading the tracks as they are now.
+    var canBounceAllAgain: Bool {
+        guard let snapshot, snapshot.review != nil else { return false }
+        return snapshot.takes.contains { $0.bounce == .done || $0.bounce == .failed }
+    }
+
+    /// Bounces the take again from the tracks as they are now.
+    func bounceAgain(take: String) {
+        perform { try engine?.rebounceTake(id: take) }
+    }
+
+    func bounceAllAgain() {
+        perform { try engine?.rebounceAll() }
+    }
+
     func showBouncesInFinder() {
         if let folder = engine?.bouncesFolder() {
             NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))

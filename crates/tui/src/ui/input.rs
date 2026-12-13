@@ -104,6 +104,7 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         }
         KeyAction::NameSegment => open_naming(app, view),
         KeyAction::NewSession => send(Action::GoHome, app, view),
+        KeyAction::RebounceAll => send(Action::RebounceAll, app, view),
         KeyAction::OpenSessionPicker => {
             view.open_modal(ActiveModal::SessionPicker(SessionPickerModal::new(app)));
         }

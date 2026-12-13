@@ -705,6 +705,20 @@ impl AppEngine {
         path.is_file().then(|| path.to_string_lossy().into_owned())
     }
 
+    /// Bounces a take again in review, from the tracks as they are now;
+    /// its new MP3 replaces the old one. A take still bouncing carries on.
+    pub fn rebounce_take(&self, id: String) -> Result<(), EngineError> {
+        let Ok(take_id) = uuid::Uuid::parse_str(&id) else {
+            return Ok(());
+        };
+        self.send(Action::RebounceTake { take_id })
+    }
+
+    /// Bounces every take again in review, as `rebounce_take` does.
+    pub fn rebounce_all(&self) -> Result<(), EngineError> {
+        self.send(Action::RebounceAll)
+    }
+
     /// Takes the name off a take and deletes its MP3. Its markers stay,
     /// so the stretch is there to name again.
     pub fn delete_take(&self, id: String) -> Result<(), EngineError> {

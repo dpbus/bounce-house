@@ -6,6 +6,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::{List, ListItem, ListState, Paragraph};
 
 use bounce_core::app::App;
+use bounce_core::availability::Kind;
 use bounce_core::dispatch::{Action, fire};
 use bounce_core::playback::Playback;
 use bounce_core::timeline::{MergeDirection, MergePlan, SegmentId, Take, Timeline};
@@ -21,7 +22,8 @@ use crate::ui::widgets::{
 
 /// Fits "1:52:30 – 1:55:02", long enough for a multi-hour practice.
 const SPAN_WIDTH: usize = 17;
-const NAME_WIDTH: usize = 40;
+/// Wide enough that the rows match the browse hints.
+const NAME_WIDTH: usize = 55;
 /// Take names quoted in the merge message line.
 const MESSAGE_NAME_WIDTH: usize = 14;
 const H_MARGIN: u16 = 4;
@@ -130,6 +132,11 @@ impl TakesModal {
             }
             KeyCode::Backspace if rows.get(self.cursor).is_some_and(|r| r.take.is_some()) => {
                 self.mode = Mode::ConfirmingDelete;
+            }
+            KeyCode::Char('b') | KeyCode::Char('B') => {
+                if let Some(take) = rows.get(self.cursor).and_then(|r| r.take) {
+                    send(Action::RebounceTake { take_id: take.id }, app, view);
+                }
             }
             _ => {}
         }
@@ -307,7 +314,7 @@ impl TakesModal {
         };
         frame.render_widget(Paragraph::new(message).centered(), chunks[2]);
         frame.render_widget(
-            Paragraph::new(self.hints_line(&rows, timeline, playing, can_play(app))).centered(),
+            Paragraph::new(self.hints_line(&rows, timeline, playing, app)).centered(),
             chunks[3],
         );
     }
@@ -336,12 +343,18 @@ impl TakesModal {
         rows: &[SegmentRow],
         timeline: &Timeline,
         playing: Option<usize>,
-        can_play: bool,
+        app: &App,
     ) -> Line<'static> {
         let mut spans = Vec::new();
         match &self.mode {
             Mode::Browse => {
+                let can_play = can_play(app);
                 let focused_is_take = rows.get(self.cursor).is_some_and(|r| r.take.is_some());
+                let can_rebounce = app.check(Kind::Rebounce).is_ok()
+                    && rows
+                        .get(self.cursor)
+                        .and_then(|r| r.take)
+                        .is_some_and(|t| !t.has_bounce_in_flight());
                 let enter = if focused_is_take {
                     "rename  "
                 } else {
@@ -361,6 +374,12 @@ impl TakesModal {
                 spans.extend(key_hint("Enter", enter, Color::Cyan));
                 spans.extend(key_hint_when(rows.len() > 1, "M", "merge  ", Color::Cyan));
                 spans.extend(key_hint_when(focused_is_take, "⌫", "delete  ", Color::Cyan));
+                spans.extend(key_hint_when(
+                    can_rebounce,
+                    "B",
+                    "bounce again  ",
+                    Color::Cyan,
+                ));
                 spans.extend(key_hint("Esc", "close", Color::Cyan));
             }
             Mode::Editing(_) => {

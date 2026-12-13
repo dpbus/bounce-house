@@ -504,6 +504,17 @@ impl App {
         Ok(())
     }
 
+    /// Bounces takes again from the tracks as they are now, in review:
+    /// every take, or just `only`. Takes still bouncing carry on.
+    pub(crate) fn rebounce(&mut self, only: Option<Uuid>) -> Result<(), AppError> {
+        self.check(Kind::Rebounce)?;
+        let takes = deck_mut(&mut self.stage)?.session.rebounce(only);
+        for take in takes {
+            self.dispatch_bounce(take);
+        }
+        Ok(())
+    }
+
     /// Trims the name; silently no-ops for an empty name or unknown take.
     pub(crate) fn rename_take(&mut self, take_id: Uuid, name: &str) {
         let Some(name) = normalized_take_name(name) else {

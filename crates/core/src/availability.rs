@@ -24,6 +24,7 @@ pub enum Kind {
     SaveTemplate,
     Settings,
     RemoveTrack,
+    Rebounce,
 }
 
 /// Why a `Kind` can't happen right now.
@@ -159,6 +160,8 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::RemoveTrack if !facts.recorded => Some(NothingRecorded),
         Kind::RemoveTrack if facts.bouncing => Some(Bouncing),
         Kind::RemoveTrack if facts.tracks < 2 => Some(LastTrack),
+        Kind::Rebounce if rolling => Some(NotWhileRecording),
+        Kind::Rebounce if !facts.recorded => Some(NothingRecorded),
         _ => None,
     };
     refusal.map_or(Ok(()), Err)

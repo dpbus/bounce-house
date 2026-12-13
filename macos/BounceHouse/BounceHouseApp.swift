@@ -42,6 +42,8 @@ struct BounceHouseApp: App {
                 Button("Show Bounces in Finder") { delegate.model.showBouncesInFinder() }
                     .keyboardShortcut("b", modifiers: [])
                     .disabled(!delegate.model.hasBounces)
+                Button("Bounce All Takes Again") { delegate.model.bounceAllAgain() }
+                    .disabled(!delegate.model.canBounceAllAgain)
             }
             CommandGroup(after: .toolbar) {
                 ZoomCommands(model: delegate.model)

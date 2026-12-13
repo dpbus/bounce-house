@@ -273,16 +273,41 @@ impl Session {
         }
     }
 
+    /// Readies takes to bounce again from the tracks as they are now:
+    /// every take, or just `only`. Takes still bouncing are left to
+    /// finish. Each keeps its MP3 until the new one replaces it.
+    pub fn rebounce(&mut self, only: Option<Uuid>) -> Vec<Take> {
+        let ids: Vec<Uuid> = self
+            .timeline
+            .takes()
+            .iter()
+            .filter(|t| !t.has_bounce_in_flight() && only.is_none_or(|id| id == t.id))
+            .map(|t| t.id)
+            .collect();
+        for &id in &ids {
+            self.timeline.set_bounce_status(id, BounceStatus::Pending);
+        }
+        self.persist();
+        ids.iter()
+            .filter_map(|&id| self.timeline.take(id).cloned())
+            .collect()
+    }
+
     /// Moves a finished bounce from its temporary path to one named after
-    /// the take as it is now, so renames during the bounce just work.
-    /// Audio for a take that no longer exists is deleted.
+    /// the take as it is now, so renames during the bounce just work. It
+    /// replaces the take's earlier bounce, if it had one. Audio for a
+    /// take that no longer exists is deleted.
     fn place_bounce(&mut self, take_id: Uuid, part: &Path) {
         let Some(take) = self.timeline.take(take_id) else {
             let _ = fs::remove_file(part);
             return;
         };
-        let to = self.files.bounce_for(&take.name, None);
+        let earlier = take.bounce_path.clone();
+        let to = self.files.bounce_for(&take.name, earlier.as_deref());
         if fs::rename(part, &to).is_ok() {
+            if let Some(earlier) = earlier.filter(|earlier| *earlier != to) {
+                let _ = fs::remove_file(earlier);
+            }
             self.timeline.set_bounce_path(take_id, to);
             self.timeline.set_bounce_status(take_id, BounceStatus::Done);
         } else {
@@ -774,6 +799,50 @@ mod tests {
         assert_eq!(path, session.files().bounces().join("Chorus.mp3"));
         assert!(path.exists());
         assert!(!session.files().bounces().join("Verse.mp3").exists());
+    }
+
+    #[test]
+    fn a_rebounce_replaces_the_earlier_bounce() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, done(&part));
+        let earlier = bounce_path_of(&session, take_id);
+
+        let again = session.rebounce(None);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].bounce_status, BounceStatus::Pending);
+        assert!(earlier.exists(), "kept until the new bounce lands");
+        std::fs::write(&part, b"new").unwrap();
+        session.apply_bounce_event(take_id, done(&part));
+
+        assert_eq!(bounce_path_of(&session, take_id), earlier);
+        assert_eq!(std::fs::read(&earlier).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_take_renamed_while_rebouncing_leaves_no_old_bounce_behind() {
+        let dir = tempdir().unwrap();
+        let (mut session, take_id, part) = session_with_bouncing_take(dir.path());
+        session.apply_bounce_event(take_id, done(&part));
+        let earlier = bounce_path_of(&session, take_id);
+
+        session.rebounce(Some(take_id));
+        assert!(session.rename_take(take_id, "Chorus".into()));
+        std::fs::write(&part, b"new").unwrap();
+        session.apply_bounce_event(take_id, done(&part));
+
+        assert!(!earlier.exists());
+        assert_eq!(
+            bounce_path_of(&session, take_id),
+            session.files().bounces().join("Chorus.mp3")
+        );
+    }
+
+    #[test]
+    fn a_take_still_bouncing_isnt_bounced_twice() {
+        let dir = tempdir().unwrap();
+        let (mut session, _, _) = session_with_bouncing_take(dir.path());
+        assert!(session.rebounce(None).is_empty());
     }
 
     #[test]

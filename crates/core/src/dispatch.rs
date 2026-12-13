@@ -56,6 +56,11 @@ pub enum Action {
     ToggleArmed(u16),
     /// Deletes a recorded track in review, by its input's index.
     RemoveTrack(u16),
+    /// Bounces a take again in review, from the tracks as they are now.
+    RebounceTake {
+        take_id: Uuid,
+    },
+    RebounceAll,
     SetLabel(u16, Option<String>),
     SetWaveformWindow {
         secs: u64,
@@ -91,6 +96,8 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         } => app.set_folders(&sessions, &bounces, &templates)?,
         Action::ToggleArmed(channel) => app.toggle_armed(channel),
         Action::RemoveTrack(index) => app.remove_track(index)?,
+        Action::RebounceTake { take_id } => app.rebounce(Some(take_id))?,
+        Action::RebounceAll => app.rebounce(None)?,
         Action::SetLabel(channel, label) => app.set_label(channel, label),
         Action::SetWaveformWindow { secs } => app.set_waveform_window(secs),
     }

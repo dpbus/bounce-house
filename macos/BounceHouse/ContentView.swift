@@ -360,6 +360,8 @@ struct TakesList: View {
             Button("Rename…") { naming = row.id }
             Button("Show in Finder") { model.showInFinder(take: take.id) }
                 .disabled(take.bounce != .done)
+            Button("Bounce Again") { model.bounceAgain(take: take.id) }
+                .disabled(!reviewing || take.bounce == .pending || take.bounce == .bouncing)
         case .unnamed:
             Button("Name…") { naming = row.id }
         }
