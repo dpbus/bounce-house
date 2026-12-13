@@ -932,7 +932,7 @@ fn channel_name(channel: &Channel) -> String {
         .unwrap_or_else(|| format!("Ch {}", channel.number()))
 }
 
-/// A labelled line that isn't a choice, like the room left on disk.
+/// A labeled line that isn't a choice, like the room left on disk.
 fn label_line(label: &str, text: &str, color: Color, width: usize) -> Line<'static> {
     let text = truncate_with_ellipsis(text, width.saturating_sub(2 + LABEL_WIDTH));
     Line::from(vec![
@@ -1063,7 +1063,7 @@ fn status_bar_text() -> String {
     )
 }
 
-/// Two equal panels side by side, centred, or stacked when there
+/// Two equal panels side by side, centered, or stacked when there
 /// isn't room for both.
 fn panel_areas(area: Rect) -> (Rect, Rect) {
     if area.width < MIN_PANEL_WIDTH * 2 + PANEL_GAP {

@@ -105,7 +105,7 @@ impl Drop for PeakScan {
     }
 }
 
-/// Reads every track a bucket at a time. `Ok(None)` if cancelled.
+/// Reads every track a bucket at a time. `Ok(None)` if canceled.
 fn scan(
     tracks: &[(u16, PathBuf)],
     sample_rate: SampleRate,
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn stops_when_cancelled() {
+    fn stops_when_canceled() {
         let dir = tempdir().unwrap();
         let track = write_wav(&dir.path().join("a.wav"), &[0.4; 100]);
         let (tx, _rx) = mpsc::channel();

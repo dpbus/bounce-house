@@ -20,7 +20,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    /// Opens the input, armed and labelled as `scene` was where this
+    /// Opens the input, armed and labeled as `scene` was where this
     /// interface has the same inputs.
     pub fn start(info: &DeviceInfo, scene: &Scene) -> Result<Self, InputError> {
         let (input_device, levels_consumer) = InputDevice::start(info)?;

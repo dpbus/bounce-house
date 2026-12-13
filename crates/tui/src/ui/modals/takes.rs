@@ -34,7 +34,7 @@ const MAX_VISIBLE_ROWS: u16 = 16;
 const CHROME_ROWS: u16 = V_MARGIN * 2 + 1 + 1 + 1;
 
 /// Every segment of the recording, named or not. Lets you name any
-/// segment, rename takes, and merge a segment into its neighbour,
+/// segment, rename takes, and merge a segment into its neighbor,
 /// during or after recording.
 pub struct TakesModal {
     cursor: usize,
@@ -50,7 +50,7 @@ enum Mode {
     Browse,
     Editing(TextInput),
     /// Merging the cursor's segment. `target` stays unset until ↑ or ↓
-    /// picks a neighbour; once set, the list previews the result.
+    /// picks a neighbor; once set, the list previews the result.
     Merging {
         target: Option<MergeDirection>,
     },
@@ -228,7 +228,7 @@ impl TakesModal {
         timeline.plan_merge(source, target)
     }
 
-    /// Picks the neighbour to merge into, if there is one that way.
+    /// Picks the neighbor to merge into, if there is one that way.
     fn pick_merge(&mut self, timeline: &Timeline, direction: MergeDirection) {
         if self.plan_merge(timeline, direction).is_some() {
             self.mode = Mode::Merging {

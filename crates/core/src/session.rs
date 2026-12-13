@@ -207,7 +207,7 @@ impl Session {
         true
     }
 
-    /// Merges a segment into its neighbour. Finished bounces of the
+    /// Merges a segment into its neighbor. Finished bounces of the
     /// replaced takes are deleted; one still running is deleted when it
     /// arrives, since its take is gone.
     pub fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) -> Option<Merge> {

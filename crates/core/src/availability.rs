@@ -75,7 +75,7 @@ impl std::error::Error for Unavailable {}
 
 impl Unavailable {
     /// Whether a key refused for this reason should leave the footer
-    /// rather than show greyed: it won't become available in this
+    /// rather than show grayed: it won't become available in this
     /// session, or not until there's something to act on.
     pub fn hides(self) -> bool {
         matches!(

@@ -261,7 +261,7 @@ impl App {
     }
 
     /// Opens `input` and starts a session to record from it, armed and
-    /// labelled as `template` says. The session takes the rate the input
+    /// labeled as `template` says. The session takes the rate the input
     /// actually opened at, which can differ from when it was listed.
     pub(crate) fn start_session(
         &mut self,
@@ -451,7 +451,7 @@ impl App {
         }
     }
 
-    /// Merges a segment into its neighbour and bounces the merged take,
+    /// Merges a segment into its neighbor and bounces the merged take,
     /// if the merge produced one.
     pub(crate) fn merge_segments(&mut self, source: SegmentId, target: MergeDirection) {
         let Stage::Deck(deck) = &mut self.stage else {

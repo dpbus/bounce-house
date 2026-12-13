@@ -295,8 +295,8 @@ impl Timeline {
         Some(self.insert_take(take))
     }
 
-    /// Describe merging the segment `source` into its neighbour, without
-    /// changing anything. `None` if there's no such neighbour.
+    /// Describe merging the segment `source` into its neighbor, without
+    /// changing anything. `None` if there's no such neighbor.
     pub fn plan_merge(&self, source: SegmentId, target: MergeDirection) -> Option<MergePlan<'_>> {
         let source = self.segment_index(source)?;
         let target_index = match target {
@@ -316,7 +316,7 @@ impl Timeline {
         })
     }
 
-    /// Merge the segment `source` into its neighbour by removing the
+    /// Merge the segment `source` into its neighbor by removing the
     /// marker between them. See `MergePlan::name_source` for naming. A
     /// merged take is a new take with a fresh id, since its audio
     /// differs from either original.
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_rejects_missing_neighbour() {
+    fn merge_rejects_missing_neighbor() {
         let mut t = three_segments();
         assert!(
             t.merge_segments(t.segment_id(0).unwrap(), MergeDirection::Above)
