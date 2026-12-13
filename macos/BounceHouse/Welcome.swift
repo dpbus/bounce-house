@@ -17,7 +17,7 @@ struct WelcomeView: View {
                     .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
             }
         }
-        .frame(height: 520)
+        .frame(height: 540)
         .containerBackground(.thickMaterial, for: .window)
         .onAppear {
             model.refreshRecentSessions()
@@ -240,22 +240,12 @@ struct RecentSessions: View {
     }
 }
 
-/// A stand-in for the app icon until there is one.
+/// The app's icon, as the system draws it.
 struct AppMark: View {
     var body: some View {
-        RoundedRectangle(cornerRadius: 22)
-            .fill(LinearGradient(
-                colors: [Color(red: 0.95, green: 0.3, blue: 0.25), Color(red: 0.55, green: 0.1, blue: 0.2)],
-                startPoint: .top,
-                endPoint: .bottom
-            ))
-            .frame(width: 96, height: 96)
-            .overlay {
-                Image(systemName: "waveform")
-                    .font(.system(size: 46, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .frame(width: 112, height: 112)
             .accessibilityHidden(true)
     }
 }
