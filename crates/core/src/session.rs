@@ -66,18 +66,32 @@ impl Session {
         let mut session: Session =
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         let files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
-        match &session.bounces {
-            Some(bounces) => session.files = files.bouncing_to(bounces.clone()),
-            None => {
-                session.files = files;
-                session.bounces = Some(session.files.bounces().to_path_buf());
-                session.persist();
-            }
+        match session
+            .bounces
+            .clone()
+            .or_else(|| session.folder_of_bounces())
+        {
+            Some(bounces) => session.files = files.bouncing_to(bounces),
+            None => session.files = files,
+        }
+        if session.bounces.is_none() {
+            session.bounces = Some(session.files.bounces().to_path_buf());
+            session.persist();
         }
         if session.created_at.is_none() {
             session.created_at = created_from_name(&session.name);
         }
         Ok(session)
+    }
+
+    /// Where a session saved before it remembered its bounces folder
+    /// already put them, so new ones land beside them.
+    fn folder_of_bounces(&self) -> Option<PathBuf> {
+        self.timeline
+            .takes()
+            .iter()
+            .find_map(|take| take.bounce_path.as_deref()?.parent())
+            .map(Path::to_path_buf)
     }
 
     /// Takes a session just loaded from disk saved mid-bounce: whatever
@@ -820,6 +834,26 @@ mod tests {
         let loaded = Session::load(saved.dir(), &moved).expect("load");
 
         assert_eq!(loaded.files().bounces(), saved.files().bounces());
+    }
+
+    #[test]
+    fn an_older_session_keeps_bouncing_beside_its_earlier_bounces() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut saved = saved_session_in(dir.path());
+        let take_id = saved.timeline().takes()[0].id;
+        let earlier = dir.path().join("before").join(&saved.name);
+        saved
+            .timeline
+            .set_bounce_path(take_id, earlier.join("Verse.mp3"));
+        saved.bounces = None;
+        saved.persist();
+
+        let loaded = Session::load(saved.dir(), &settings).expect("load");
+
+        assert_eq!(loaded.files().bounces(), earlier);
+        let reloaded = Session::load(saved.dir(), &settings).expect("load");
+        assert_eq!(reloaded.files().bounces(), earlier);
     }
 
     #[test]
