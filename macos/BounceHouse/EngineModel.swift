@@ -229,6 +229,11 @@ final class EngineModel {
         perform { try engine?.toggleArmed(channel: channel) }
     }
 
+    /// In review: moves the track's recording to the Trash.
+    func deleteTrack(_ channel: UInt16) {
+        perform { try engine?.removeTrack(channel: channel) }
+    }
+
     func setLabel(_ channel: UInt16, _ label: String) {
         let name = label.trimmingCharacters(in: .whitespaces)
         perform { try engine?.setLabel(channel: channel, label: name.isEmpty ? nil : name) }

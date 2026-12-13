@@ -1,4 +1,19 @@
+use std::io;
 use std::path::{Path, PathBuf};
+
+/// Moves `path` to the Trash, where it stays until the Trash is
+/// emptied.
+pub fn move_to_trash(path: &Path) -> io::Result<()> {
+    #[allow(unused_mut)]
+    let mut trash = trash::TrashContext::default();
+    // Asking the Finder instead would need permission to control it.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        trash.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    trash.delete(path).map_err(io::Error::other)
+}
 
 /// Maps `s` to filename-safe characters: alphanumerics, `-`, and `_`
 /// pass through; everything else becomes `_`. Caller handles empty

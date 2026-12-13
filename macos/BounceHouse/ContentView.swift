@@ -95,6 +95,7 @@ struct SessionView: View {
                     rolling: rolling,
                     addChannels: model.canChooseChannels ? { model.choosingChannels = true } : nil,
                     remove: model.toggleArmed,
+                    delete: model.deleteTrack,
                     setLabel: model.setLabel,
                     setWindow: model.setWaveformWindow,
                     seek: model.seek,

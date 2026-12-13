@@ -31,6 +31,8 @@ struct TracksView: View {
     /// Opens the channels sheet, while they can still change.
     let addChannels: (() -> Void)?
     let remove: (UInt16) -> Void
+    /// Deletes a recorded track, in review.
+    let delete: (UInt16) -> Void
     let setLabel: (UInt16, String) -> Void
     let setWindow: (UInt64) -> Void
     let seek: (Seek) -> Void
@@ -81,6 +83,7 @@ struct TracksView: View {
                                 editable: snapshot.review == nil && !rolling,
                                 twoLines: zoom.height(of: channel.index) >= twoLineHeight,
                                 remove: { remove(channel.index) },
+                                delete: snapshot.review == nil ? nil : { delete(channel.index) },
                                 rename: { setLabel(channel.index, $0) }
                             )
                             .frame(width: headerWidth, height: zoom.height(of: channel.index))
@@ -287,14 +290,16 @@ private func columns(for laneWidth: CGFloat) -> UInt32 {
 }
 
 /// Renamed in place or removed until recording starts, from its menu
-/// or by double-clicking the name.
+/// or by double-clicking the name. Once recorded, its menu deletes it.
 struct TrackHeader: View {
     let channel: Channel
     let editable: Bool
     let twoLines: Bool
     let remove: () -> Void
+    let delete: (() -> Void)?
     let rename: (String) -> Void
     @State private var renaming = false
+    @State private var deleting = false
 
     var body: some View {
         layout
@@ -303,8 +308,19 @@ struct TrackHeader: View {
                 if editable {
                     Button("Rename…") { renaming = true }
                     Button("Remove") { remove() }
+                } else if delete != nil {
+                    Button("Delete Track…") { deleting = true }
                 }
             }
+            .confirmationDialog("Delete \(quoted(title))?", isPresented: $deleting) {
+                Button("Delete", role: .destructive) { delete?() }
+            } message: {
+                Text("Its recording moves to the Trash. Bounces already made keep it in their mix.")
+            }
+    }
+
+    private var title: String {
+        channel.label ?? "Input \(channel.number)"
     }
 
     @ViewBuilder
@@ -338,7 +354,7 @@ struct TrackHeader: View {
 
     private var name: some View {
         InlineName(
-            shown: channel.label ?? "Input \(channel.number)", offered: channel.label ?? "",
+            shown: title, offered: channel.label ?? "",
             prompt: "Input \(channel.number)", editing: $renaming, editable: editable, commit: rename
         )
         .font(.system(size: 14, weight: .medium))

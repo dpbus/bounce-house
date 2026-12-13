@@ -13,6 +13,8 @@ pub enum KeyAction {
     OpenConfirmStop,
     OpenConfirmQuit,
     OpenChannelPicker,
+    /// C in review, where the channels are recorded tracks.
+    OpenTracks,
     CycleWaveformWindow,
     TogglePlayback,
     DropMarker,
@@ -55,6 +57,7 @@ impl KeyAction {
             KeyAction::Seek(_) => Kind::Seek,
             KeyAction::None
             | KeyAction::OpenConfirmQuit
+            | KeyAction::OpenTracks
             | KeyAction::CycleWaveformWindow
             | KeyAction::OpenHelp
             | KeyAction::ScrollStripsLeft
@@ -365,7 +368,7 @@ pub const BINDINGS: &[Binding] = &[
         modes: &[Idle],
         action: KeyAction::OpenChannelPicker,
         footer: None,
-        help: Some((Group::Channels, "open channel picker")),
+        help: Some((Group::Channels, "channel picker, or in review the tracks")),
     },
     Binding {
         keys: &[key('w')],

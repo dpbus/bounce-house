@@ -50,6 +50,11 @@ impl Bouncer {
         self.pending.in_flight()
     }
 
+    /// Whether any of the session in `dir`'s takes are still bouncing.
+    pub fn is_busy(&self, dir: &Path) -> bool {
+        self.pending.is_busy(dir)
+    }
+
     /// Keeps `session` until its bounces finish; drops it if none are
     /// running.
     pub fn park(&mut self, session: Session) {

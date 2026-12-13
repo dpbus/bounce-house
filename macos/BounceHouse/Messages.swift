@@ -42,6 +42,8 @@ extension Refusal {
         case .noOutputDevice: "There's no output device to play through."
         case let .outputRateUnsupported(rate): "The output device can't play \(rate / 1000) kHz audio."
         case .noSession: "No session is open."
+        case .bouncing: "Wait for the takes to finish bouncing."
+        case .lastTrack: "A session keeps at least one track."
         }
     }
 }

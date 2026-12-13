@@ -23,6 +23,7 @@ pub enum Kind {
     EditScene,
     SaveTemplate,
     Settings,
+    RemoveTrack,
 }
 
 /// Why a `Kind` can't happen right now.
@@ -44,6 +45,8 @@ pub enum Unavailable {
     NoOutputDevice,
     OutputRateUnsupported { rate: u32 },
     NoSession,
+    Bouncing,
+    LastTrack,
 }
 
 impl fmt::Display for Unavailable {
@@ -64,6 +67,8 @@ impl fmt::Display for Unavailable {
             Unavailable::NothingRecorded => "nothing recorded yet",
             Unavailable::NoOutputDevice => "no output device",
             Unavailable::NoSession => "no session open",
+            Unavailable::Bouncing => "wait for the bounces to finish",
+            Unavailable::LastTrack => "a session keeps at least one track",
             Unavailable::OutputRateUnsupported { rate } => {
                 return write!(f, "output can't play {} kHz", *rate as f32 / 1000.0);
             }
@@ -93,6 +98,9 @@ pub struct Facts {
     pub armed: bool,
     pub segments: bool,
     pub unbound_marker: bool,
+    pub tracks: usize,
+    /// Takes of this session still bouncing from its tracks.
+    pub bouncing: bool,
 }
 
 impl App {
@@ -111,6 +119,10 @@ impl App {
                 .session()
                 .is_some_and(|s| s.timeline().last_segment().is_some()),
             unbound_marker: self.has_unbound_marker(),
+            tracks: self.session().map_or(0, |s| s.tracks().len()),
+            bouncing: self
+                .session()
+                .is_some_and(|s| self.bouncer.is_busy(s.dir())),
         }
     }
 }
@@ -143,6 +155,10 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::SaveTemplate | Kind::Settings if rolling => Some(NotWhileRecording),
         Kind::SaveTemplate | Kind::Settings if playing => Some(NotWhilePlaying),
         Kind::SaveTemplate if facts.recorded => Some(AlreadyRecorded),
+        Kind::RemoveTrack if rolling => Some(NotWhileRecording),
+        Kind::RemoveTrack if !facts.recorded => Some(NothingRecorded),
+        Kind::RemoveTrack if facts.bouncing => Some(Bouncing),
+        Kind::RemoveTrack if facts.tracks < 2 => Some(LastTrack),
         _ => None,
     };
     refusal.map_or(Ok(()), Err)
@@ -159,6 +175,8 @@ mod tests {
             armed: true,
             segments: false,
             unbound_marker: false,
+            tracks: 2,
+            bouncing: false,
         }
     }
 
@@ -211,6 +229,35 @@ mod tests {
         assert_eq!(
             check(Kind::Resume, recording()),
             Err(Unavailable::NotPaused)
+        );
+    }
+
+    #[test]
+    fn a_track_is_removed_in_review_once_bouncing_is_done_and_others_remain() {
+        assert_eq!(check(Kind::RemoveTrack, reviewing()), Ok(()));
+        assert_eq!(
+            check(Kind::RemoveTrack, recording()),
+            Err(Unavailable::NotWhileRecording)
+        );
+        assert_eq!(
+            check(Kind::RemoveTrack, ready_to_record()),
+            Err(Unavailable::NothingRecorded)
+        );
+        let bouncing = Facts {
+            bouncing: true,
+            ..reviewing()
+        };
+        assert_eq!(
+            check(Kind::RemoveTrack, bouncing),
+            Err(Unavailable::Bouncing)
+        );
+        let one_track = Facts {
+            tracks: 1,
+            ..reviewing()
+        };
+        assert_eq!(
+            check(Kind::RemoveTrack, one_track),
+            Err(Unavailable::LastTrack)
         );
     }
 

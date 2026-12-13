@@ -484,6 +484,26 @@ impl App {
         }
     }
 
+    /// Deletes input `index`'s track in review, moving its recording to
+    /// the Trash. Playing stops; the waveform and playback carry on
+    /// without it, from where the playhead was.
+    pub(crate) fn remove_track(&mut self, index: u16) -> Result<(), AppError> {
+        self.check(Kind::RemoveTrack)?;
+        let deck = deck_mut(&mut self.stage)?;
+        let player = deck.mode.player_mut().ok_or(Unavailable::NothingRecorded)?;
+        player.stop();
+        deck.session.remove_track(index)?;
+        if let ReviewPeaks::Saved(peaks) = &mut player.peaks {
+            peaks.remove(index);
+            // Unsaved just means the reopened player scans the tracks.
+            let _ = peaks.save(&deck.session.peak_map_path());
+        }
+        let mut reopened = Player::open(&deck.session, player.past_session);
+        reopened.seek(&deck.session, player.playhead())?;
+        *player = reopened;
+        Ok(())
+    }
+
     /// Trims the name; silently no-ops for an empty name or unknown take.
     pub(crate) fn rename_take(&mut self, take_id: Uuid, name: &str) {
         let Some(name) = normalized_take_name(name) else {
@@ -680,6 +700,47 @@ mod tests {
     fn update_template_with_nothing_offered_does_nothing() {
         let mut app = App::new(Settings::default(), LastUsed::default());
         dispatch(Action::UpdateTemplate, &mut app).unwrap();
+    }
+
+    /// Reviewing a saved session of inputs 1 and 4, their files never
+    /// written so nothing goes to the real Trash.
+    fn reviewing_two_tracks(dir: &Path) -> App {
+        let settings = Settings {
+            sessions_dir: dir.join("sessions"),
+            bounces_dir: dir.join("bounces"),
+            templates_dir: dir.join("templates"),
+        };
+        let mut session = Session::new(crate::units::SampleRate(48_000), &settings);
+        let armed = [
+            Channel::fixture(0, Some("Kick"), true),
+            Channel::fixture(3, Some("Snare"), true),
+        ];
+        session.start_recording(&armed).expect("non-empty");
+        session.stop_recording(96_000);
+        let mut app = App::new(settings, LastUsed::default());
+        dispatch(Action::OpenSession(session.dir().to_path_buf()), &mut app).unwrap();
+        app
+    }
+
+    #[test]
+    fn removing_a_track_in_review_keeps_the_rest_until_one_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = reviewing_two_tracks(dir.path());
+
+        dispatch(Action::RemoveTrack(0), &mut app).unwrap();
+
+        let left: Vec<u16> = app
+            .session()
+            .unwrap()
+            .tracks()
+            .iter()
+            .map(|t| t.index)
+            .collect();
+        assert_eq!(left, [3]);
+        assert!(matches!(
+            dispatch(Action::RemoveTrack(3), &mut app),
+            Err(AppError::Unavailable(Unavailable::LastTrack))
+        ));
     }
 
     #[test]

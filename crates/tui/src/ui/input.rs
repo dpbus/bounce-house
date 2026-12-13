@@ -7,7 +7,7 @@ use bounce_core::level_history::WAVEFORM_WINDOWS_SECS;
 use crate::ui::keymap::{KeyAction, action_for};
 use crate::ui::modals::{
     ActiveModal, ChannelPickerModal, HelpModal, LoadTemplateModal, SaveTemplateModal,
-    SessionPickerModal, SettingsModal, TakesModal,
+    SessionPickerModal, SettingsModal, TakesModal, TracksModal,
 };
 use crate::ui::panels::channel_strips;
 use crate::ui::view::View;
@@ -18,7 +18,10 @@ pub enum Outcome {
 }
 
 pub fn handle(key: KeyEvent, app: &mut App, view: &mut View) -> Outcome {
-    let action = action_for(app.transport(), key);
+    let action = match action_for(app.transport(), key) {
+        KeyAction::OpenChannelPicker if app.is_reviewing() => KeyAction::OpenTracks,
+        action => action,
+    };
     match action.kind().map(|kind| app.check(kind)) {
         Some(Err(why)) => view.flash_refusal(why),
         _ => apply(app, view, action),
@@ -116,6 +119,7 @@ fn apply(app: &mut App, view: &mut View, action: KeyAction) {
         KeyAction::OpenChannelPicker => {
             view.open_modal(ActiveModal::ChannelPicker(ChannelPickerModal::new()));
         }
+        KeyAction::OpenTracks => view.open_modal(ActiveModal::Tracks(TracksModal::new())),
         KeyAction::OpenSaveTemplate => {
             view.open_modal(ActiveModal::SaveTemplate(SaveTemplateModal::new()));
         }

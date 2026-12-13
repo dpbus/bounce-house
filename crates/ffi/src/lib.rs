@@ -65,6 +65,8 @@ pub enum Refusal {
     NoOutputDevice,
     OutputRateUnsupported { rate: u32 },
     NoSession,
+    Bouncing,
+    LastTrack,
 }
 
 impl fmt::Display for EngineError {
@@ -120,6 +122,8 @@ impl From<Unavailable> for Refusal {
             Unavailable::NoOutputDevice => Refusal::NoOutputDevice,
             Unavailable::OutputRateUnsupported { rate } => Refusal::OutputRateUnsupported { rate },
             Unavailable::NoSession => Refusal::NoSession,
+            Unavailable::Bouncing => Refusal::Bouncing,
+            Unavailable::LastTrack => Refusal::LastTrack,
         }
     }
 }
@@ -565,6 +569,12 @@ impl AppEngine {
     /// Names an input, or with `None` goes back to its number.
     pub fn set_label(&self, channel: u16, label: Option<String>) -> Result<(), EngineError> {
         self.send(Action::SetLabel(channel, label))
+    }
+
+    /// Deletes a recorded track in review, moving its file to the
+    /// Trash. Bounces already made keep it.
+    pub fn remove_track(&self, channel: u16) -> Result<(), EngineError> {
+        self.send(Action::RemoveTrack(channel))
     }
 
     pub fn start_recording(&self) -> Result<(), EngineError> {

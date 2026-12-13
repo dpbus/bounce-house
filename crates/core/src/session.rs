@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::bounce::BounceEvent;
 use crate::channel::Channel;
+use crate::paths;
 use crate::session_files::{SessionFiles, session_file_in};
 use crate::settings::Settings;
 use crate::timeline::{
@@ -217,6 +218,21 @@ impl Session {
         }
         self.persist();
         true
+    }
+
+    /// Drops input `index`'s track and moves its recording to the Trash.
+    /// Bounces already made keep it in their mix.
+    pub fn remove_track(&mut self, index: u16) -> io::Result<()> {
+        let Some(at) = self.tracks.iter().position(|t| t.index == index) else {
+            return Ok(());
+        };
+        let file = self.files.track(&self.tracks[at]);
+        if file.exists() {
+            paths::move_to_trash(&file)?;
+        }
+        self.tracks.remove(at);
+        self.persist();
+        Ok(())
     }
 
     /// Renames the take, and its MP3 if the bounce has finished. A bounce
@@ -529,6 +545,25 @@ mod tests {
         let armed = vec![Channel::fixture(0, Some("Kick"), true)];
         session.start_recording(&armed).expect("non-empty");
         session
+    }
+
+    #[test]
+    fn a_removed_track_is_gone_from_the_saved_session() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = Session::new(SampleRate(48_000), &settings);
+        let armed = vec![
+            Channel::fixture(0, Some("Kick"), true),
+            Channel::fixture(3, Some("Snare"), true),
+        ];
+        session.start_recording(&armed).expect("non-empty");
+        session.stop_recording(96_000);
+
+        session.remove_track(0).unwrap();
+
+        let loaded = Session::load(session.dir(), &settings).expect("load");
+        let left: Vec<u16> = loaded.tracks().iter().map(|t| t.index).collect();
+        assert_eq!(left, [3]);
     }
 
     #[test]

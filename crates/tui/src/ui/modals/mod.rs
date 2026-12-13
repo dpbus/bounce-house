@@ -5,6 +5,7 @@ mod save_template;
 pub(crate) mod session_picker;
 mod settings;
 mod takes;
+mod tracks;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;
@@ -21,6 +22,7 @@ pub use save_template::SaveTemplateModal;
 pub use session_picker::SessionPickerModal;
 pub use settings::SettingsModal;
 pub use takes::TakesModal;
+pub use tracks::TracksModal;
 
 /// One of the centered modal overlays the user can open. View holds at
 /// most one at a time. Each variant carries the modal's own state —
@@ -32,6 +34,7 @@ pub enum ActiveModal {
     Settings(Box<SettingsModal>),
     Help(HelpModal),
     Takes(TakesModal),
+    Tracks(TracksModal),
     SessionPicker(SessionPickerModal),
 }
 
@@ -44,6 +47,7 @@ impl ActiveModal {
             ActiveModal::Settings(m) => m.handle_key(key, app),
             ActiveModal::Help(m) => m.handle_key(key, app, view),
             ActiveModal::Takes(m) => m.handle_key(key, app, view),
+            ActiveModal::Tracks(m) => m.handle_key(key, app, view),
             ActiveModal::SessionPicker(m) => m.handle_key(key, app, view),
         }
     }
@@ -56,6 +60,7 @@ impl ActiveModal {
             ActiveModal::Settings(m) => m.draw(frame),
             ActiveModal::Help(m) => m.draw(frame, app),
             ActiveModal::Takes(m) => m.draw(frame, app),
+            ActiveModal::Tracks(m) => m.draw(frame, app),
             ActiveModal::SessionPicker(m) => m.draw(frame, app),
         }
     }

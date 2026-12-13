@@ -96,6 +96,11 @@ impl SessionPeaks {
             .map(|(_, m)| m)
     }
 
+    /// Forgets input `index`'s track.
+    pub fn remove(&mut self, index: u16) {
+        self.tracks.retain(|(i, _)| *i != index);
+    }
+
     /// Frames covered by the longest track's completed buckets.
     pub fn covered_samples(&self) -> u64 {
         self.tracks
@@ -358,6 +363,14 @@ mod tests {
         two_tracks().save(&path).unwrap();
 
         assert_eq!(SessionPeaks::load(&path, &[0, 3]).unwrap(), two_tracks());
+    }
+
+    #[test]
+    fn a_removed_track_leaves_the_others() {
+        let mut peaks = two_tracks();
+        peaks.remove(0);
+        assert!(peaks.track(0).is_none());
+        assert!(peaks.track(3).is_some());
     }
 
     #[test]
