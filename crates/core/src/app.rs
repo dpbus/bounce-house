@@ -314,8 +314,8 @@ impl App {
     }
 
     /// Opens the session saved in `dir` for review, in place of any
-    /// open one. Refused while recording. Bounces it never finished are
-    /// restarted.
+    /// open one. Refused while recording. Bounces it never finished
+    /// start over, and their half-written files are cleared away.
     pub(crate) fn open_session(&mut self, dir: &Path) -> Result<(), AppError> {
         self.check(Kind::OpenSession)?;
         if self.session().is_some_and(|s| s.dir() == dir) {
@@ -329,6 +329,7 @@ impl App {
                 let mut session =
                     Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
                 session.finish_interrupted_recording();
+                session.remove_partial_bounces();
                 let rebounce = session.takes_to_rebounce();
                 (session, rebounce)
             }

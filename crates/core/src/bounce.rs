@@ -50,10 +50,20 @@ pub enum BounceEvent {
 }
 
 /// Where a take's bounce is written until the main thread moves it into
-/// place. Hidden, so a crash mid-bounce never leaves a broken file under
-/// a real take name.
+/// place, so a crash mid-bounce never leaves a broken file under a real
+/// take name. Not hidden: one left behind takes up room, so it should
+/// be seen, and macOS can carry a hidden name's flag onto the MP3.
 pub fn part_path(bounces_dir: &Path, take_id: Uuid) -> PathBuf {
-    bounces_dir.join(format!(".{take_id}.mp3.part"))
+    bounces_dir.join(format!("{take_id}.{PART_SUFFIX}"))
+}
+
+const PART_SUFFIX: &str = "mp3.part";
+
+/// A bounce some earlier run never finished, hidden or not.
+pub fn is_part(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(&format!(".{PART_SUFFIX}")))
 }
 
 pub struct BounceUpdate {

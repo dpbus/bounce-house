@@ -287,6 +287,20 @@ impl Session {
         Some(tracks)
     }
 
+    /// Deletes bounces an earlier run left half written. Only for a
+    /// session just loaded: its unfinished takes bounce again from the
+    /// start, and nothing else is writing to its folder.
+    pub fn remove_partial_bounces(&self) {
+        let Ok(entries) = fs::read_dir(self.files.bounces()) else {
+            return;
+        };
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if crate::bounce::is_part(&path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
     /// Finishes a recording that a crash cut off before Stop. The disk
     /// writer flushed every track once a second, so the shortest track
     /// says how far the recording got. Unnamed markers past that are
@@ -1066,6 +1080,23 @@ mod tests {
 
         session.apply_bounce_event(take_id, done(&part));
         assert!(session.takes_to_rebounce().is_empty());
+    }
+
+    #[test]
+    fn partial_bounces_are_removed_and_finished_ones_kept() {
+        let dir = tempdir().unwrap();
+        let (session, _, part) = session_with_bouncing_take(dir.path());
+        let bounces = session.files().bounces();
+        let hidden = bounces.join(".0b0e6c1e-0000-0000-0000-000000000000.mp3.part");
+        let finished = bounces.join("Chorus.mp3");
+        std::fs::write(&hidden, b"mp3").unwrap();
+        std::fs::write(&finished, b"mp3").unwrap();
+
+        session.remove_partial_bounces();
+
+        assert!(!part.exists());
+        assert!(!hidden.exists());
+        assert!(finished.exists());
     }
 
     #[test]
