@@ -55,7 +55,12 @@ impl Player {
     pub fn open(session: &Session, past_session: bool) -> Self {
         let peaks = ReviewPeaks::open(
             session.peak_map_path(),
-            session.recording_track_paths(),
+            session
+                .tracks()
+                .iter()
+                .map(|t| t.index)
+                .zip(session.recording_track_paths())
+                .collect(),
             session.sample_rate(),
         );
         Player::new(peaks, past_session, session.end_sample().unwrap_or(0))

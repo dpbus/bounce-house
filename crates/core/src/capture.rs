@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::audio::{ChannelOutput, ConsumerControl, DiskWriter, Durable, InputDevice};
-use crate::peak_map::PeakMap;
+use crate::peak_map::SessionPeaks;
 
 pub struct Capture {
     start_sample: u64,
@@ -19,7 +19,7 @@ pub struct Recorded {
     /// Where the recording ended, in recording samples.
     pub end_sample: u64,
     /// `None` if the disk writer died.
-    pub peak_map: Option<PeakMap>,
+    pub peaks: Option<SessionPeaks>,
 }
 
 impl Capture {
@@ -58,7 +58,7 @@ impl Capture {
         self.consumer_control.detach();
         Recorded {
             end_sample,
-            peak_map: self.writer.finish(),
+            peaks: self.writer.finish(),
         }
     }
 

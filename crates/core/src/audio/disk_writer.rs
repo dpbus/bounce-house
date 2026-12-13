@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use hound::{SampleFormat, WavSpec, WavWriter};
 
-use crate::peak_map::{PeakMap, PeakMapBuilder};
+use crate::peak_map::{PeakMapBuilder, SessionPeaks};
 use crate::units::SampleRate;
 
 const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
@@ -66,7 +66,7 @@ impl Drop for FinishOnDrop {
 pub struct DiskWriter {
     durable: Durable,
     stop_signal: Arc<AtomicBool>,
-    writer_thread: Option<JoinHandle<PeakMap>>,
+    writer_thread: Option<JoinHandle<SessionPeaks>>,
 }
 
 impl DiskWriter {
@@ -74,8 +74,8 @@ impl DiskWriter {
     /// exists. RIFF's u32 size field caps each file at ~4 GB (~5h 47m
     /// at 48 kHz mono float32); past that the writer will fail — not
     /// currently guarded. `total_channel_count` is needed to
-    /// demultiplex the interleaved rtrb stream. The recording's peak
-    /// map is built along the way; `finish` hands it back.
+    /// demultiplex the interleaved rtrb stream. Each track's peaks are
+    /// built along the way; `finish` hands them back.
     pub fn start(
         consumer: rtrb::Consumer<f32>,
         sample_rate: SampleRate,
@@ -113,10 +113,10 @@ impl DiskWriter {
     }
 
     /// Finalizes the WAVs once the producer is dropped and every sample
-    /// it pushed is written, and returns the recording's peak map, or
+    /// it pushed is written, and returns the recording's peaks, or
     /// `None` if the writer thread died. A producer still alive after
     /// `RELEASE_TIMEOUT` is abandoned with whatever it has pushed.
-    pub fn finish(mut self) -> Option<PeakMap> {
+    pub fn finish(mut self) -> Option<SessionPeaks> {
         let handle = self.writer_thread.take()?;
         let deadline = Instant::now() + RELEASE_TIMEOUT;
         while !handle.is_finished() && Instant::now() < deadline {
@@ -143,7 +143,7 @@ fn write_to_disk(
     outputs: Vec<ChannelOutput>,
     stop_signal: Arc<AtomicBool>,
     durable: Durable,
-) -> PeakMap {
+) -> SessionPeaks {
     let total = total_channel_count as usize;
     let spec = WavSpec {
         channels: 1,
@@ -158,7 +158,10 @@ fn write_to_disk(
     );
 
     let mut writers = open_writers(&outputs, spec);
-    let mut peak_map = PeakMapBuilder::new(sample_rate);
+    let mut peak_maps: Vec<PeakMapBuilder> = outputs
+        .iter()
+        .map(|_| PeakMapBuilder::new(sample_rate))
+        .collect();
     let mut frame = vec![0.0f32; total];
     let mut filled = 0;
     let mut samples_written: u64 = 0;
@@ -172,13 +175,13 @@ fn write_to_disk(
             frame[filled] = sample;
             filled += 1;
             if filled == frame.len() {
-                let mut frame_peak = 0.0f32;
-                for (writer, output) in writers.iter_mut().zip(outputs.iter()) {
+                for ((writer, output), peak_map) in
+                    writers.iter_mut().zip(outputs.iter()).zip(&mut peak_maps)
+                {
                     let sample = frame[output.channel as usize];
                     writer.write_sample(sample).expect("Failed to write sample");
-                    frame_peak = frame_peak.max(sample.abs());
+                    peak_map.push(sample);
                 }
-                peak_map.push(frame_peak);
                 samples_written += 1;
                 filled = 0;
             }
@@ -197,7 +200,9 @@ fn write_to_disk(
 
     flush_and_publish(&mut writers, samples_written, &durable);
     finalize_writers(writers);
-    peak_map.finish()
+    let indexes = outputs.iter().map(|o| o.channel);
+    let maps = peak_maps.into_iter().map(PeakMapBuilder::finish);
+    SessionPeaks::from_tracks(indexes.zip(maps).collect())
 }
 
 fn flush_and_publish(
@@ -269,9 +274,11 @@ mod tests {
             }
         }
         drop(producer);
-        let peak_map = writer.finish().expect("writer thread ran");
+        let peaks = writer.finish().expect("writer thread ran");
 
-        assert_eq!(peak_map.peaks(), &[0.3, 0.6]);
+        assert_eq!(peaks.track(0).unwrap().peaks(), &[0.3, 0.3]);
+        assert_eq!(peaks.track(1).unwrap().peaks(), &[0.1, 0.6]);
+        assert!(peaks.track(2).is_none());
     }
 
     #[test]

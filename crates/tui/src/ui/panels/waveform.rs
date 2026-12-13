@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use bounce_core::app::App;
 use bounce_core::live_waveform::{Amp, MarkerColumn};
 use bounce_core::mode::Mode;
-use bounce_core::peak_map::{PeakMap, ScanStatus};
+use bounce_core::peak_map::ScanStatus;
 use bounce_core::player::Player;
 use bounce_core::recorder::Recorder;
 
@@ -59,13 +59,18 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
     let Some(session) = app.session() else {
         return;
     };
-    let peak_map = peaks.peak_map();
+    let session_peaks = peaks.peaks();
     let end_sample = session
         .end_sample()
-        .unwrap_or_else(|| peak_map.covered_samples())
+        .unwrap_or_else(|| session_peaks.covered_samples())
         .max(1);
     let secs = session.timeline().secs_at(end_sample);
-    let mut title = review_title(peaks.status(), secs, peak_map, end_sample);
+    let mut title = review_title(
+        peaks.status(),
+        secs,
+        session_peaks.covered_samples(),
+        end_sample,
+    );
     if let Some(at) = playhead {
         let glyph = if playing { "▶" } else { "⏸" };
         title = format!(
@@ -92,7 +97,7 @@ fn draw_review(frame: &mut Frame, area: Rect, app: &App, player: &Player) {
     let layout = ReviewLayout::new(end_sample, rows.canvas_cols());
     let amps = layout
         .columns()
-        .map(|samples| peak_map.peak_between(samples).map(|amp| (amp, true)))
+        .map(|samples| session_peaks.peak_between(samples).map(|amp| (amp, true)))
         .collect();
     let timeline = session.timeline();
     let markers: Vec<MarkerColumn> = timeline
@@ -126,10 +131,10 @@ fn draw_playhead(frame: &mut Frame, rows: &PanelRows, col: usize, playing: bool)
     }
 }
 
-fn review_title(status: ScanStatus, secs: u64, peak_map: &PeakMap, end_sample: u64) -> String {
+fn review_title(status: ScanStatus, secs: u64, covered: u64, end_sample: u64) -> String {
     match status {
         ScanStatus::Scanning => {
-            let percent = (peak_map.covered_samples() * 100 / end_sample).min(99);
+            let percent = (covered * 100 / end_sample).min(99);
             format!(
                 " Whole recording — {} · building waveform {percent}% ",
                 hmmss(secs)
@@ -333,18 +338,12 @@ mod tests {
 
     #[test]
     fn review_title_shows_progress_only_while_scanning() {
-        let mut builder =
-            bounce_core::peak_map::PeakMapBuilder::new(bounce_core::units::SampleRate(100));
-        for _ in 0..50 {
-            builder.push(0.5);
-        }
-        let half_done = builder.peak_map();
-        let scanning = review_title(ScanStatus::Scanning, 3725, half_done, 100);
+        let scanning = review_title(ScanStatus::Scanning, 3725, 50, 100);
         assert_eq!(
             scanning,
             " Whole recording — 1:02:05 · building waveform 50% "
         );
-        let done = review_title(ScanStatus::Done, 3725, half_done, 100);
+        let done = review_title(ScanStatus::Done, 3725, 50, 100);
         assert_eq!(done, " Whole recording — 1:02:05 ");
     }
 }

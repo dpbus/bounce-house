@@ -385,11 +385,11 @@ impl App {
         deck.template_update = update;
         let session = &mut deck.session;
         session.stop_recording(recorded.end_sample);
-        let player = match recorded.peak_map {
-            Some(peak_map) => {
+        let player = match recorded.peaks {
+            Some(peaks) => {
                 // Unsaved just means the next open scans the tracks.
-                let _ = peak_map.save(&session.peak_map_path());
-                Player::new(ReviewPeaks::Saved(peak_map), false, recorded.end_sample)
+                let _ = peaks.save(&session.peak_map_path());
+                Player::new(ReviewPeaks::Saved(peaks), false, recorded.end_sample)
             }
             None => Player::open(session, false),
         };

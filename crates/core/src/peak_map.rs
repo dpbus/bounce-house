@@ -14,12 +14,16 @@ pub use scan::{PeakScan, ScanStatus};
 const PEAKS_PER_SECOND: u32 = 10;
 
 const MAGIC: &[u8; 4] = b"BHPK";
-const FORMAT_VERSION: u32 = 1;
-/// magic + version + bucket_samples + peak count
-const HEADER_LEN: usize = 4 + 4 + 4 + 8;
+/// Version 1 held one map for all tracks together; 2 holds one per
+/// track.
+const FORMAT_VERSION: u32 = 2;
+/// magic + version + bucket_samples + track count
+const HEADER_LEN: usize = 4 + 4 + 4 + 4;
+/// input index + peak count
+const TRACK_HEADER_LEN: usize = 4 + 8;
 
-/// Peak level of a whole recording, one value per fixed-size bucket of
-/// samples, in recording-relative time. Drives the review waveform.
+/// Peak level of one track of a recording, one value per fixed-size
+/// bucket of samples, in recording-relative time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeakMap {
     bucket_samples: u32,
@@ -59,15 +63,70 @@ impl PeakMap {
             .copied()
             .reduce(f32::max)
     }
+}
+
+/// A recording's peaks, one `PeakMap` per track in the session's track
+/// order, each tagged with its input's index. Drives the review
+/// waveforms, and is saved as one file beside the session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionPeaks {
+    tracks: Vec<(u16, PeakMap)>,
+}
+
+impl SessionPeaks {
+    /// Empty maps for the tracks of `indexes`, to fill as they're read.
+    pub fn new(sample_rate: SampleRate, indexes: &[u16]) -> Self {
+        Self::from_tracks(
+            indexes
+                .iter()
+                .map(|&i| (i, PeakMap::new(sample_rate)))
+                .collect(),
+        )
+    }
+
+    pub fn from_tracks(tracks: Vec<(u16, PeakMap)>) -> Self {
+        Self { tracks }
+    }
+
+    /// The map for input `index`'s track, if it was recorded.
+    pub fn track(&self, index: u16) -> Option<&PeakMap> {
+        self.tracks
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, m)| m)
+    }
+
+    /// Frames covered by the longest track's completed buckets.
+    pub fn covered_samples(&self) -> u64 {
+        self.tracks
+            .iter()
+            .map(|(_, m)| m.covered_samples())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Loudest peak of any track across `samples`, or `None` if no
+    /// track has a completed bucket there.
+    pub fn peak_between(&self, samples: std::ops::Range<u64>) -> Option<f32> {
+        self.tracks
+            .iter()
+            .filter_map(|(_, m)| m.peak_between(samples.clone()))
+            .reduce(f32::max)
+    }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let mut bytes = Vec::with_capacity(HEADER_LEN + self.peaks.len() * 4);
+        let bucket_samples = self.tracks.first().map_or(1, |(_, m)| m.bucket_samples);
+        let mut bytes = Vec::new();
         bytes.extend_from_slice(MAGIC);
         bytes.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-        bytes.extend_from_slice(&self.bucket_samples.to_le_bytes());
-        bytes.extend_from_slice(&(self.peaks.len() as u64).to_le_bytes());
-        for peak in &self.peaks {
-            bytes.extend_from_slice(&peak.to_le_bytes());
+        bytes.extend_from_slice(&bucket_samples.to_le_bytes());
+        bytes.extend_from_slice(&(self.tracks.len() as u32).to_le_bytes());
+        for (index, map) in &self.tracks {
+            bytes.extend_from_slice(&u32::from(*index).to_le_bytes());
+            bytes.extend_from_slice(&(map.peaks.len() as u64).to_le_bytes());
+            for peak in &map.peaks {
+                bytes.extend_from_slice(&peak.to_le_bytes());
+            }
         }
         // Write-then-rename so a crash never leaves a half-written file.
         let tmp = path.with_extension("peaks.tmp");
@@ -75,38 +134,65 @@ impl PeakMap {
         fs::rename(&tmp, path)
     }
 
-    pub fn load(path: &Path) -> io::Result<Self> {
+    /// Reads the peaks saved at `path`, which must hold exactly the
+    /// tracks of `indexes`, in that order.
+    pub fn load(path: &Path, indexes: &[u16]) -> io::Result<Self> {
         let bytes = fs::read(path)?;
-        let (header, body) = bytes
+        let (header, mut body) = bytes
             .split_at_checked(HEADER_LEN)
             .ok_or_else(|| invalid("peak map too short"))?;
         if &header[0..4] != MAGIC {
             return Err(invalid("not a peak map file"));
         }
-        let version = u32::from_le_bytes(header[4..8].try_into().unwrap());
-        if version != FORMAT_VERSION {
+        if u32_at(header, 4) != FORMAT_VERSION {
             return Err(invalid("unsupported peak map version"));
         }
-        let bucket_samples = u32::from_le_bytes(header[8..12].try_into().unwrap());
-        let count = u64::from_le_bytes(header[12..20].try_into().unwrap()) as usize;
-        if bucket_samples == 0 || count.checked_mul(4) != Some(body.len()) {
+        let bucket_samples = u32_at(header, 8);
+        if bucket_samples == 0 || u32_at(header, 12) as usize != indexes.len() {
+            return Err(invalid("peak map doesn't match the session"));
+        }
+        let mut tracks = Vec::with_capacity(indexes.len());
+        for &expected in indexes {
+            let (track_header, rest) = body
+                .split_at_checked(TRACK_HEADER_LEN)
+                .ok_or_else(|| invalid("peak map is corrupt"))?;
+            if u32_at(track_header, 0) != u32::from(expected) {
+                return Err(invalid("peak map doesn't match the session"));
+            }
+            let count = u64::from_le_bytes(track_header[4..12].try_into().unwrap()) as usize;
+            let (peak_bytes, rest) = count
+                .checked_mul(4)
+                .and_then(|len| rest.split_at_checked(len))
+                .ok_or_else(|| invalid("peak map is corrupt"))?;
+            let (chunks, _) = peak_bytes.as_chunks::<4>();
+            let peaks = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
+            tracks.push((
+                expected,
+                PeakMap {
+                    bucket_samples,
+                    peaks,
+                },
+            ));
+            body = rest;
+        }
+        if !body.is_empty() {
             return Err(invalid("peak map is corrupt"));
         }
-        let (chunks, _) = body.as_chunks::<4>();
-        let peaks = chunks.iter().map(|b| f32::from_le_bytes(*b)).collect();
-        Ok(Self {
-            bucket_samples,
-            peaks,
-        })
+        Ok(Self { tracks })
     }
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
 fn invalid(what: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, what)
 }
 
-/// Builds a `PeakMap` one frame at a time, so the disk writer (while
-/// recording) and the WAV scanner (for older sessions) share one path.
+/// Builds a track's `PeakMap` one frame at a time, so the disk writer
+/// (while recording) and the WAV scanner (for older sessions) share one
+/// path.
 pub struct PeakMapBuilder {
     peak_map: PeakMap,
     bucket_peak: f32,
@@ -122,7 +208,7 @@ impl PeakMapBuilder {
         }
     }
 
-    /// Feed one frame's loudest sample across all tracks.
+    /// Feeds one frame's sample.
     pub fn push(&mut self, frame_peak: f32) {
         self.bucket_peak = self.bucket_peak.max(frame_peak.abs());
         self.frames_in_bucket += 1;
@@ -152,19 +238,21 @@ impl PeakMapBuilder {
     }
 }
 
-/// A finished recording's peak map, either read from its saved file or
+/// A finished recording's peaks, either read from its saved file or
 /// still being scanned from its tracks.
 pub enum ReviewPeaks {
-    Saved(PeakMap),
+    Saved(SessionPeaks),
     Scanning(PeakScan),
 }
 
 impl ReviewPeaks {
-    /// Loads the map saved at `path`, or scans `tracks` (and saves the
-    /// result there) when it's missing or unreadable.
-    pub fn open(path: PathBuf, tracks: Vec<PathBuf>, sample_rate: SampleRate) -> Self {
-        match PeakMap::load(&path) {
-            Ok(peak_map) => Self::Saved(peak_map),
+    /// Loads the peaks saved at `path`, or scans `tracks` (and saves
+    /// the result there) when they're missing, unreadable or for other
+    /// tracks.
+    pub fn open(path: PathBuf, tracks: Vec<(u16, PathBuf)>, sample_rate: SampleRate) -> Self {
+        let indexes: Vec<u16> = tracks.iter().map(|(i, _)| *i).collect();
+        match SessionPeaks::load(&path, &indexes) {
+            Ok(peaks) => Self::Saved(peaks),
             Err(_) => Self::Scanning(PeakScan::start(tracks, sample_rate, path)),
         }
     }
@@ -175,10 +263,10 @@ impl ReviewPeaks {
         }
     }
 
-    pub fn peak_map(&self) -> &PeakMap {
+    pub fn peaks(&self) -> &SessionPeaks {
         match self {
-            Self::Saved(peak_map) => peak_map,
-            Self::Scanning(scan) => scan.peak_map(),
+            Self::Saved(peaks) => peaks,
+            Self::Scanning(scan) => scan.peaks(),
         }
     }
 
@@ -244,15 +332,44 @@ mod tests {
         assert_eq!(peak_map.peak_between(30..40), None);
     }
 
+    fn two_tracks() -> SessionPeaks {
+        SessionPeaks::from_tracks(vec![
+            (0, built(&[[0.1; 10], [0.9; 10]].concat())),
+            (3, built(&[0.4; 30])),
+        ])
+    }
+
+    #[test]
+    fn session_peaks_combine_their_tracks() {
+        let peaks = two_tracks();
+        assert_eq!(peaks.peak_between(0..10), Some(0.4));
+        assert_eq!(peaks.peak_between(10..20), Some(0.9));
+        assert_eq!(peaks.peak_between(30..40), None);
+        assert_eq!(peaks.covered_samples(), 30);
+        assert_eq!(peaks.track(3).unwrap().peaks(), &[0.4, 0.4, 0.4]);
+        assert!(peaks.track(1).is_none());
+    }
+
     #[test]
     fn save_and_load_roundtrip() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("session.peaks");
-        let peak_map = built(&[[0.1; 10], [0.9; 10]].concat());
 
-        peak_map.save(&path).unwrap();
+        two_tracks().save(&path).unwrap();
 
-        assert_eq!(PeakMap::load(&path).unwrap(), peak_map);
+        assert_eq!(SessionPeaks::load(&path, &[0, 3]).unwrap(), two_tracks());
+    }
+
+    #[test]
+    fn load_rejects_peaks_for_other_tracks() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.peaks");
+        two_tracks().save(&path).unwrap();
+
+        for indexes in [&[0, 2][..], &[3, 0], &[0], &[0, 3, 4]] {
+            let err = SessionPeaks::load(&path, indexes).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        }
     }
 
     #[test]
@@ -261,9 +378,23 @@ mod tests {
         let path = dir.path().join("session.peaks");
         for bytes in [&b"nope"[..], &[0u8; HEADER_LEN][..]] {
             std::fs::write(&path, bytes).unwrap();
-            let err = PeakMap::load(&path).unwrap_err();
+            let err = SessionPeaks::load(&path, &[]).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         }
+    }
+
+    #[test]
+    fn load_rejects_the_combined_version_1_format() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.peaks");
+        let mut bytes = Vec::from(&MAGIC[..]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&10u32.to_le_bytes());
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.extend_from_slice(&0.5f32.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+
+        assert!(SessionPeaks::load(&path, &[0]).is_err());
     }
 
     fn write_wav(path: &Path, samples: &[f32]) -> PathBuf {
@@ -294,13 +425,14 @@ mod tests {
     fn review_peaks_uses_the_saved_map_when_there_is_one() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("session.peaks");
-        built(&[0.5; 20]).save(&path).unwrap();
+        two_tracks().save(&path).unwrap();
+        let tracks = vec![(0, dir.path().join("a.wav")), (3, dir.path().join("b.wav"))];
 
-        let peaks = ReviewPeaks::open(path, vec![], RATE);
+        let peaks = ReviewPeaks::open(path, tracks, RATE);
 
         assert!(matches!(peaks, ReviewPeaks::Saved(_)));
         assert_eq!(peaks.status(), ScanStatus::Done);
-        assert_eq!(peaks.peak_map().peaks(), &[0.5, 0.5]);
+        assert_eq!(peaks.peaks(), &two_tracks());
     }
 
     #[test]
@@ -309,12 +441,12 @@ mod tests {
         let path = dir.path().join("session.peaks");
         let track = write_wav(&dir.path().join("a.wav"), &[0.4; 20]);
 
-        let mut peaks = ReviewPeaks::open(path.clone(), vec![track], RATE);
+        let mut peaks = ReviewPeaks::open(path.clone(), vec![(2, track)], RATE);
         assert!(matches!(peaks, ReviewPeaks::Scanning(_)));
         wait_until_done(&mut peaks);
 
         assert_eq!(peaks.status(), ScanStatus::Done);
-        assert_eq!(peaks.peak_map().peaks(), &[0.4, 0.4]);
+        assert_eq!(peaks.peaks().track(2).unwrap().peaks(), &[0.4, 0.4]);
         assert!(path.exists(), "next open loads instead of scanning");
     }
 
@@ -325,11 +457,12 @@ mod tests {
         std::fs::write(&path, b"garbage").unwrap();
         let track = write_wav(&dir.path().join("a.wav"), &[0.2; 10]);
 
-        let mut peaks = ReviewPeaks::open(path.clone(), vec![track], RATE);
+        let mut peaks = ReviewPeaks::open(path.clone(), vec![(0, track)], RATE);
         wait_until_done(&mut peaks);
 
-        assert_eq!(peaks.peak_map().peaks(), &[0.2]);
-        assert_eq!(PeakMap::load(&path).unwrap().peaks(), &[0.2]);
+        assert_eq!(peaks.peaks().track(0).unwrap().peaks(), &[0.2]);
+        let saved = SessionPeaks::load(&path, &[0]).unwrap();
+        assert_eq!(saved.track(0).unwrap().peaks(), &[0.2]);
     }
 
     #[test]
@@ -339,10 +472,12 @@ mod tests {
         let mut bytes = Vec::from(&MAGIC[..]);
         bytes.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         bytes.extend_from_slice(&10u32.to_le_bytes());
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
         bytes.extend_from_slice(&u64::MAX.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
 
-        let err = PeakMap::load(&path).unwrap_err();
+        let err = SessionPeaks::load(&path, &[0]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
@@ -350,9 +485,9 @@ mod tests {
     fn load_rejects_a_truncated_body() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("session.peaks");
-        built(&[0.5; 30]).save(&path).unwrap();
+        two_tracks().save(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         std::fs::write(&path, &bytes[..bytes.len() - 2]).unwrap();
-        assert!(PeakMap::load(&path).is_err());
+        assert!(SessionPeaks::load(&path, &[0, 3]).is_err());
     }
 }
