@@ -15,7 +15,7 @@ use bounce_core::peak_map::{PeakMap, ScanStatus};
 use bounce_core::player::Seek as CoreSeek;
 use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
-use bounce_core::timeline::{BounceStatus, Timeline};
+use bounce_core::timeline::{BounceStatus, SegmentId, Timeline};
 
 uniffi::setup_scaffolding!();
 
@@ -176,6 +176,7 @@ pub struct WaveMarker {
 /// The columns a take covers, clipped to the view.
 #[derive(uniffi::Record)]
 pub struct TakeSpan {
+    pub id: String,
     pub start_column: u32,
     pub end_column: u32,
     pub name: String,
@@ -193,12 +194,34 @@ pub enum Bounce {
 
 #[derive(uniffi::Record)]
 pub struct TakeRow {
+    pub id: String,
+    /// Where its segment starts, in samples.
+    pub segment: u64,
     pub name: String,
     pub start_secs: u64,
     pub end_secs: u64,
     pub bounce: Bounce,
     /// Which take color it's drawn in, matching `WaveMarker::take_color`.
     pub color: u8,
+}
+
+#[derive(uniffi::Record)]
+pub struct UnnamedSegment {
+    /// Where it starts, in samples, which names it to `name_segment`.
+    pub segment: u64,
+    pub start_secs: u64,
+    pub end_secs: u64,
+    /// A name to start from, the same "Take N" that marking would give.
+    pub suggested_name: String,
+}
+
+/// The segment `N` names: a take to rename, or a stretch to make one.
+#[derive(uniffi::Record)]
+pub struct NamingTarget {
+    pub segment: u64,
+    pub take_id: Option<String>,
+    /// Its name, or one to start from.
+    pub name: String,
 }
 
 /// A saved session that can be opened for review.
@@ -257,6 +280,8 @@ pub struct Snapshot {
     pub recorded_secs: u64,
     pub channels: Vec<Channel>,
     pub takes: Vec<TakeRow>,
+    /// Stretches between markers that aren't takes yet.
+    pub unnamed: Vec<UnnamedSegment>,
     pub bounces_in_flight: u32,
     /// How far back the live waveform reaches, while there is one.
     pub waveform_window_secs: Option<u64>,
@@ -378,19 +403,70 @@ impl AppEngine {
         self.send(Action::Resume)
     }
 
-    /// Drops a marker where recording is and names the segment it
-    /// closes, which starts its bounce.
-    pub fn mark_take(&self, name: String) -> Result<(), EngineError> {
+    /// Drops a marker where recording is, or at the playhead in review.
+    pub fn drop_marker(&self) -> Result<(), EngineError> {
+        self.send(Action::DropMarker)
+    }
+
+    /// Takes back the last marker while recording, or removes the one at
+    /// the playhead in review.
+    pub fn delete_marker(&self) -> Result<(), EngineError> {
+        self.send(Action::DeleteMarker)
+    }
+
+    /// Drops a marker where recording is and makes the segment it
+    /// closes a take, named "Take 3" and so on until renamed, which
+    /// starts its bounce.
+    pub fn mark_take(&self) -> Result<(), EngineError> {
         let mut app = self.engine.lock();
         dispatch(Action::DropMarker, &mut app)?;
-        let segment = app.session().and_then(|s| {
-            let timeline = s.timeline();
-            timeline.last_segment().and_then(|i| timeline.segment_id(i))
-        });
-        if let Some(segment) = segment {
-            dispatch(Action::CreateTake { segment, name }, &mut app)?;
-        }
+        let Some(session) = app.session() else {
+            return Ok(());
+        };
+        let timeline = session.timeline();
+        let Some(segment) = timeline.last_segment().and_then(|i| timeline.segment_id(i)) else {
+            return Ok(());
+        };
+        let name = placeholder_name(timeline.takes().iter().map(|t| t.name.as_str()));
+        dispatch(Action::CreateTake { segment, name }, &mut app)?;
         Ok(())
+    }
+
+    /// The segment you're on: under the playhead in review, or the last
+    /// one marked while recording.
+    pub fn naming_target(&self) -> Option<NamingTarget> {
+        let app = self.engine.lock();
+        let timeline = app.session()?.timeline();
+        let index = match app.player() {
+            Some(player) => timeline.segment_at(player.playhead()),
+            None => timeline.last_segment(),
+        }?;
+        let (start, _) = timeline.segments().nth(index)?;
+        let take = timeline.takes().iter().find(|t| t.start_sample == start);
+        Some(NamingTarget {
+            segment: start,
+            take_id: take.map(|t| t.id.to_string()),
+            name: take.map_or_else(
+                || placeholder_name(timeline.takes().iter().map(|t| t.name.as_str())),
+                |t| t.name.clone(),
+            ),
+        })
+    }
+
+    /// Makes the segment starting at `segment` a take, which starts its
+    /// bounce.
+    pub fn name_segment(&self, segment: u64, name: String) -> Result<(), EngineError> {
+        let segment = SegmentId::starting_at(segment);
+        self.send(Action::CreateTake { segment, name })
+    }
+
+    /// Renames the take, and its MP3 once bounced. A blank name or an
+    /// unknown take changes nothing.
+    pub fn rename_take(&self, id: String, name: String) -> Result<(), EngineError> {
+        let Ok(take_id) = uuid::Uuid::parse_str(&id) else {
+            return Ok(());
+        };
+        self.send(Action::RenameTake { take_id, name })
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -418,6 +494,8 @@ impl AppEngine {
                     .takes()
                     .iter()
                     .map(|t| TakeRow {
+                        id: t.id.to_string(),
+                        segment: t.start_sample,
                         name: t.name.clone(),
                         start_secs: timeline.secs_at(t.start_sample),
                         end_secs: timeline.secs_at(t.end_sample),
@@ -434,6 +512,10 @@ impl AppEngine {
             recorded_secs: app.recording_duration_millis().unwrap_or(0) / 1000,
             channels,
             takes,
+            unnamed: app
+                .session()
+                .map(|s| unnamed(s.timeline()))
+                .unwrap_or_default(),
             bounces_in_flight: app.bounces_in_flight() as u32,
             waveform_window_secs: app.recorder().map(|r| r.level_history.window_secs()),
             sample_rate: app.recorder().map(|r| r.input_device.sample_rate().0),
@@ -517,6 +599,7 @@ impl AppEngine {
                 .filter_map(|span| {
                     let take = takes.iter().find(|t| t.id == span.take)?;
                     Some(TakeSpan {
+                        id: take.id.to_string(),
                         start_column: span.start_col as u32,
                         end_column: span.end_col as u32,
                         name: take.name.clone(),
@@ -597,6 +680,30 @@ impl AppEngine {
         dispatch(action, &mut self.engine.lock())?;
         Ok(())
     }
+}
+
+fn unnamed(timeline: &Timeline) -> Vec<UnnamedSegment> {
+    let suggested_name = placeholder_name(timeline.takes().iter().map(|t| t.name.as_str()));
+    timeline
+        .segments()
+        .filter(|&(start, _)| !timeline.takes().iter().any(|t| t.start_sample == start))
+        .map(|(start, end)| UnnamedSegment {
+            segment: start,
+            start_secs: timeline.secs_at(start),
+            end_secs: timeline.secs_at(end),
+            suggested_name: suggested_name.clone(),
+        })
+        .collect()
+}
+
+/// The first "Take N" not already in use, counting on from the takes
+/// there are.
+fn placeholder_name<'a>(names: impl Iterator<Item = &'a str> + Clone) -> String {
+    let count = names.clone().count();
+    (count + 1..)
+        .map(|n| format!("Take {n}"))
+        .find(|name| !names.clone().any(|used| used == name))
+        .expect("unbounded")
 }
 
 fn review(app: &App) -> Option<Review> {
@@ -680,6 +787,7 @@ fn review_takes(timeline: &Timeline, layout: &ReviewLayout) -> Vec<TakeSpan> {
         .iter()
         .filter(|t| t.end_sample > layout.start && t.start_sample < layout.end)
         .map(|t| TakeSpan {
+            id: t.id.to_string(),
             start_column: layout.column(t.start_sample),
             end_column: layout.column(t.end_sample),
             name: t.name.clone(),
@@ -708,5 +816,22 @@ impl From<BounceStatus> for Bounce {
             BounceStatus::Done => Bounce::Done,
             BounceStatus::Failed => Bounce::Failed,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_counts_on_from_the_takes() {
+        assert_eq!(placeholder_name([].into_iter()), "Take 1");
+        assert_eq!(placeholder_name(["Verse", "Chorus"].into_iter()), "Take 3");
+    }
+
+    #[test]
+    fn placeholder_skips_a_name_in_use() {
+        assert_eq!(placeholder_name(["Take 3", "Bridge"].into_iter()), "Take 4");
+        assert_eq!(placeholder_name(["Take 3", "Take 4"].into_iter()), "Take 5");
     }
 }

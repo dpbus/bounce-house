@@ -26,6 +26,7 @@ struct TracksView: View {
     let toggleArmed: (UInt16) -> Void
     let setWindow: (UInt64) -> Void
     let seek: (UInt64) -> Void
+    let rename: (String, String) -> Void
     let zoom: LaneZoom
 
     @State private var frames = FrameSource()
@@ -52,7 +53,7 @@ struct TracksView: View {
                     .frame(width: headerWidth, height: rulerHeight)
                     .background(Pro.ruler)
                 Rectangle().fill(separator).frame(width: 1)
-                TakeRuler(engine: engine, frames: frames, snapshot: snapshot, stretch: stretch)
+                TakeRuler(engine: engine, frames: frames, snapshot: snapshot, stretch: stretch, rename: rename)
                     .onTapGesture { seek(toX: $0.x) }
             }
             .frame(height: rulerHeight)
@@ -523,6 +524,9 @@ private struct TakeRuler: View {
     let frames: FrameSource
     let snapshot: Snapshot
     let stretch: ClosedRange<UInt64>?
+    let rename: (String, String) -> Void
+    @State private var takeBlocks = DrawnTakes()
+    @State private var renaming: DrawnTakes.Block?
 
     var body: some View {
         TimelineView(.animation) { frame in
@@ -541,9 +545,7 @@ private struct TakeRuler: View {
                         at: CGPoint(x: mark.x + 3, y: size.height - 2), anchor: .bottomLeading
                     )
                 }
-                for take in tracks.takes {
-                    drawTake(take, in: size, on: &context)
-                }
+                takeBlocks.blocks = drawTakes(tracks.takes, in: size, on: &context)
                 if let x = playheadX(tracks.span, millis: playhead, width: drawn) {
                     var head = Path()
                     head.move(to: CGPoint(x: x - 6, y: 0))
@@ -556,9 +558,21 @@ private struct TakeRuler: View {
             }
         }
         .accessibilityHidden(true)
+        .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { tap in
+            renaming = takeBlocks.blocks.last { $0.rect.contains(tap.location) }
+        })
+        .popover(item: $renaming, attachmentAnchor: .rect(.rect(renaming?.rect ?? .zero)), arrowEdge: .bottom) { block in
+            TakeNamer(name: block.name) { rename(block.id, $0) }
+        }
     }
 
-    private func drawTake(_ take: TakeSpan, in size: CGSize, on context: inout GraphicsContext) {
+    private func drawTakes(_ takes: [TakeSpan], in size: CGSize, on context: inout GraphicsContext) -> [DrawnTakes.Block] {
+        takes.map { take in
+            DrawnTakes.Block(id: take.id, name: take.name, rect: drawTake(take, in: size, on: &context))
+        }
+    }
+
+    private func drawTake(_ take: TakeSpan, in size: CGSize, on context: inout GraphicsContext) -> CGRect {
         let start = CGFloat(take.startColumn) * columnWidth
         let end = CGFloat(take.endColumn + 1) * columnWidth
         let block = CGRect(x: start, y: 3, width: max(end - start, 2), height: size.height - 13)
@@ -572,6 +586,7 @@ private struct TakeRuler: View {
                 .foregroundStyle(.black.opacity(0.85)),
             at: CGPoint(x: block.minX + 5, y: block.midY), anchor: .leading
         )
+        return block
     }
 
     private func bounceSuffix(_ bounce: Bounce) -> String {
@@ -581,6 +596,18 @@ private struct TakeRuler: View {
         case .failed: " · bounce failed"
         }
     }
+}
+
+/// Where the ruler last drew each take, to find the one double-clicked.
+/// A plain class, so drawing it doesn't redraw the view.
+private final class DrawnTakes {
+    struct Block: Identifiable {
+        let id: String
+        let name: String
+        let rect: CGRect
+    }
+
+    var blocks: [Block] = []
 }
 
 /// The lower edge of a track's header: drag it to make the track taller

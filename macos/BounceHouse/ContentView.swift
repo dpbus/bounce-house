@@ -29,7 +29,6 @@ struct SessionWindow: View {
 struct SessionView: View {
     let snapshot: Snapshot
     @Environment(EngineModel.self) private var model
-    @State private var takeName = ""
     @State private var showingTakes = true
 
     private var rolling: Bool {
@@ -45,7 +44,7 @@ struct SessionView: View {
             controlBar
             tracks
                 .inspector(isPresented: $showingTakes) {
-                    TakesList(takes: snapshot.takes)
+                    TakesList(takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment)
                         .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
                 }
         }
@@ -78,6 +77,7 @@ struct SessionView: View {
                     toggleArmed: model.toggleArmed,
                     setWindow: model.setWaveformWindow,
                     seek: { model.seek(.millis(millis: $0)) },
+                    rename: model.renameTake,
                     zoom: model.zoom
                 )
             }
@@ -98,20 +98,15 @@ struct SessionView: View {
             }
             .frame(maxWidth: .infinity)
             ControlDisplay(engine: model.engine, snapshot: snapshot)
+                .popover(isPresented: naming, arrowEdge: .bottom) {
+                    if let target = model.naming {
+                        TakeNamer(name: target.name) { model.name(target, as: $0) }
+                            .id(target)
+                    }
+                }
             HStack(spacing: 8) {
                 if snapshot.review == nil {
-                    TextField("Take name", text: $takeName)
-                        .textFieldStyle(.plain)
-                        .padding(.horizontal, 14)
-                        .frame(width: 200, height: 32)
-                        .background(Pro.capsule, in: Capsule())
-                        .onSubmit(markTake)
-                        .disabled(!rolling)
-                        .accessibilityLabel("Take name")
-                    Button("Mark Take", systemImage: "flag.fill", action: markTake)
-                        .transportKey()
-                        .disabled(!rolling || takeName.trimmingCharacters(in: .whitespaces).isEmpty)
-                        .help("End a take here, named as typed")
+                    markKey
                 }
                 Spacer(minLength: 0)
             }
@@ -144,45 +139,163 @@ struct SessionView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var naming: Binding<Bool> {
+        Binding { model.naming != nil } set: { if !$0 { model.naming = nil } }
+    }
+
+    /// Ends a take where recording is, then offers to name it.
+    private var markKey: some View {
+        Button("Mark Take", systemImage: "flag.fill") { model.markTake() }
+            .transportKey()
+            .disabled(snapshot.transport != .recording)
+            .padding(transportKeyGap)
+            .background(Pro.capsule, in: Capsule())
+            .help("End a take here and name it (T)")
+    }
+
     private var subtitle: String {
         guard let review = snapshot.review else { return snapshot.input ?? "" }
         let tracks = review.tracks.count == 1 ? "1 track" : "\(review.tracks.count) tracks"
         return "\(clock(review.lengthMillis / 1000)) · \(tracks)"
     }
 
-    private func markTake() {
-        guard rolling, !takeName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        model.markTake(takeName)
-        takeName = ""
-    }
 }
 
+/// Every stretch between markers, oldest first, as the TUI's takes
+/// list has them: takes, and the unnamed ones still to be named.
+/// Double-click either to name it.
 struct TakesList: View {
     let takes: [TakeRow]
+    let unnamed: [UnnamedSegment]
+    let rename: (String, String) -> Void
+    let name: (UInt64, String) -> Void
+    @State private var naming: UInt64?
+
+    private enum Row: Identifiable {
+        case take(TakeRow)
+        case unnamed(UnnamedSegment)
+
+        /// Where it starts, which stays put when it's named.
+        var id: UInt64 {
+            switch self {
+            case .take(let take): take.segment
+            case .unnamed(let segment): segment.segment
+            }
+        }
+
+        var startSecs: UInt64 {
+            switch self {
+            case .take(let take): take.startSecs
+            case .unnamed(let segment): segment.startSecs
+            }
+        }
+    }
+
+    private var rows: [Row] {
+        (takes.map(Row.take) + unnamed.map(Row.unnamed)).sorted { $0.startSecs < $1.startSecs }
+    }
 
     var body: some View {
-        List(takes, id: \.startSecs) { take in
-            HStack {
-                RoundedRectangle(cornerRadius: 2).fill(takeColor(take.color)).frame(width: 4, height: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(take.name)
-                    Text("\(clock(take.startSecs)) – \(clock(take.endSecs))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+        List(rows) { row in
+            Group {
+                switch row {
+                case .take(let take): takeRow(take)
+                case .unnamed(let segment): unnamedRow(segment)
                 }
-                Spacer()
-                BounceBadge(bounce: take.bounce)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { naming = row.id }
+            .contextMenu {
+                Button("Name…") { naming = row.id }
+            }
+            .popover(isPresented: Binding { naming == row.id } set: { if !$0 { naming = nil } }) {
+                switch row {
+                case .take(let take):
+                    TakeNamer(name: take.name) { rename(take.id, $0) }
+                case .unnamed(let segment):
+                    TakeNamer(name: segment.suggestedName) { name(segment.segment, $0) }
+                }
             }
         }
         .overlay {
-            if takes.isEmpty {
+            if rows.isEmpty {
                 ContentUnavailableView(
                     "No Takes",
                     systemImage: "flag",
-                    description: Text("While recording, name a take and mark where it ends.")
+                    description: Text("While recording, press T where a take ends.")
                 )
             }
         }
+    }
+
+    private func takeRow(_ take: TakeRow) -> some View {
+        HStack {
+            RoundedRectangle(cornerRadius: 2).fill(takeColor(take.color)).frame(width: 4, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(take.name)
+                times(take.startSecs, take.endSecs)
+            }
+            Spacer()
+            BounceBadge(bounce: take.bounce)
+        }
+    }
+
+    private func unnamedRow(_ segment: UnnamedSegment) -> some View {
+        HStack {
+            RoundedRectangle(cornerRadius: 2).strokeBorder(.secondary, lineWidth: 1).frame(width: 4, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Unnamed").foregroundStyle(.secondary)
+                times(segment.startSecs, segment.endSecs)
+            }
+            Spacer()
+        }
+    }
+
+    private func times(_ start: UInt64, _ end: UInt64) -> some View {
+        Text("\(clock(start)) – \(clock(end))")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// Asks for a name. Return keeps what's typed, even the name offered;
+/// clicking away keeps it only if it was changed; Escape keeps nothing.
+struct TakeNamer: View {
+    let name: String
+    let commit: (String) -> Void
+    @State private var typed: String
+    @State private var done = false
+    @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    init(name: String, commit: @escaping (String) -> Void) {
+        self.name = name
+        self.commit = commit
+        _typed = State(initialValue: name)
+    }
+
+    var body: some View {
+        TextField("Take name", text: $typed)
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 220)
+            .focused($focused)
+            .onSubmit {
+                finish(keeping: true)
+                dismiss()
+            }
+            .onExitCommand {
+                finish(keeping: false)
+                dismiss()
+            }
+            .padding(12)
+            .onAppear { focused = true }
+            .onDisappear { finish(keeping: typed != name) }
+    }
+
+    private func finish(keeping: Bool) {
+        guard !done else { return }
+        done = true
+        if keeping { commit(typed) }
     }
 }
 

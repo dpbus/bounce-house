@@ -14,6 +14,8 @@ final class EngineModel {
     /// one can stretch out.
     private(set) var findingInputs = false
     let zoom = LaneZoom()
+    /// The take or segment whose name is being asked for.
+    var naming: NamingTarget?
     private(set) var snapshot: Snapshot?
     private(set) var recentSessions: [PastSession] = []
     var selectedInput: String?
@@ -181,8 +183,41 @@ final class EngineModel {
         }
     }
 
-    func markTake(_ name: String) {
-        perform { try engine?.markTake(name: name) }
+    /// Marks a take with a stand-in name and asks for a real one.
+    func markTake() {
+        guard perform({ try engine?.markTake() }),
+              let take = snapshot?.takes.max(by: { $0.endSecs < $1.endSecs })
+        else { return }
+        naming = NamingTarget(segment: 0, takeId: take.id, name: take.name)
+    }
+
+    /// Asks for a name for the segment you're on, as the TUI's N does.
+    func nameSegmentHere() {
+        naming = engine?.namingTarget()
+    }
+
+    func name(_ target: NamingTarget, as name: String) {
+        if let take = target.takeId {
+            renameTake(take, to: name)
+        } else {
+            nameSegment(target.segment, as: name)
+        }
+    }
+
+    func nameSegment(_ segment: UInt64, as name: String) {
+        perform { try engine?.nameSegment(segment: segment, name: name) }
+    }
+
+    func dropMarker() {
+        perform { try engine?.dropMarker() }
+    }
+
+    func deleteMarker() {
+        perform { try engine?.deleteMarker() }
+    }
+
+    func renameTake(_ id: String, to name: String) {
+        perform { try engine?.renameTake(id: id, name: name) }
     }
 
     @discardableResult

@@ -73,15 +73,29 @@ struct NewSessionCommand: View {
 
 /// Recording keys while a session records, and playing ones once it's
 /// recorded.
+/// The Transport menu, on the TUI's keys where a Mac doesn't already
+/// have a habit.
 struct TransportCommands: View {
     let model: EngineModel
 
     private var reviewing: Bool { model.snapshot?.review != nil }
+    private var transport: Transport? { model.snapshot?.transport }
+    private var rolling: Bool { transport == .recording || transport == .paused }
+    private var hasSegments: Bool {
+        guard let snapshot = model.snapshot else { return false }
+        return !snapshot.takes.isEmpty || !snapshot.unnamed.isEmpty
+    }
 
     var body: some View {
-        Button(model.snapshot?.transport == .playing ? "Pause" : "Play") { model.togglePlayback() }
-            .keyboardShortcut(.space, modifiers: [])
-            .disabled(!reviewing)
+        if rolling {
+            Button("Drop Marker") { model.dropMarker() }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(transport != .recording)
+        } else {
+            Button(transport == .playing ? "Pause" : "Play") { model.togglePlayback() }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(!reviewing)
+        }
         Button("Go to Start") { model.seek(.start) }
             .keyboardShortcut(.return, modifiers: [])
             .disabled(!reviewing)
@@ -93,11 +107,29 @@ struct TransportCommands: View {
             .disabled(!reviewing)
         Divider()
         Button("Record") { model.record() }
-            .keyboardShortcut("r")
-            .disabled(reviewing)
+            .keyboardShortcut("r", modifiers: [])
+            .disabled(reviewing || rolling)
+        Button(transport == .paused ? "Resume" : "Pause Recording") { model.togglePause() }
+            .keyboardShortcut("p", modifiers: [])
+            .disabled(!rolling)
         Button("Stop") { model.confirmingStop = true }
             .keyboardShortcut(".")
-            .disabled(reviewing)
+            .disabled(!rolling)
+        Divider()
+        Button("Mark Take") { model.markTake() }
+            .keyboardShortcut("t", modifiers: [])
+            .disabled(transport != .recording)
+        Button("Name Take…") { model.nameSegmentHere() }
+            .keyboardShortcut("n", modifiers: [])
+            .disabled(!hasSegments)
+        if !rolling {
+            Button("Add Marker") { model.dropMarker() }
+                .keyboardShortcut("m", modifiers: [])
+                .disabled(!reviewing)
+        }
+        Button("Delete Marker") { model.deleteMarker() }
+            .keyboardShortcut(.delete, modifiers: [])
+            .disabled(!(rolling || reviewing))
     }
 }
 
@@ -132,6 +164,24 @@ struct ZoomCommands: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = EngineModel()
+    private var keyMonitor: Any?
+
+    /// Single keys like Space and T are transport commands, as in a DAW,
+    /// so the menu hears them before whatever view has focus, which might
+    /// otherwise scroll or select with them. A field being typed in, or a
+    /// dialog, keeps its keys.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let held = event.modifierFlags.intersection([.command, .option, .control])
+            let taken = MainActor.assumeIsolated {
+                guard held.isEmpty, let window = event.window, !window.isSheet,
+                      window.attachedSheet == nil, !(window.firstResponder is NSText)
+                else { return false }
+                return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
+            }
+            return taken ? nil : event
+        }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model.isRolling {
