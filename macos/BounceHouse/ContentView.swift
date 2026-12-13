@@ -320,7 +320,7 @@ struct TakesList: View {
         HStack {
             RoundedRectangle(cornerRadius: 2).fill(takeColor(take.color)).frame(width: 4, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                RowName(shown: take.name, offered: take.name, editing: editing(take.segment)) {
+                InlineName(shown: take.name, offered: take.name, prompt: "Take name", editing: editing(take.segment)) {
                     rename(take.id, $0)
                 } tapped: {
                     seek?(take.segment)
@@ -336,7 +336,7 @@ struct TakesList: View {
         HStack {
             RoundedRectangle(cornerRadius: 2).strokeBorder(.secondary, lineWidth: 1).frame(width: 4, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                RowName(shown: "Unnamed", offered: segment.suggestedName, editing: editing(segment.segment)) {
+                InlineName(shown: "Unnamed", offered: segment.suggestedName, prompt: "Take name", editing: editing(segment.segment)) {
                     name(segment.segment, $0)
                 } tapped: {
                     seek?(segment.segment)
@@ -355,114 +355,24 @@ struct TakesList: View {
     }
 }
 
-/// A row's name, which a double-click on it turns into a field to
-/// rename in place. Return keeps what's typed; Escape, or clicking
-/// anywhere else, keeps nothing. The field floats over the name, so
-/// the row keeps its height. A single click waits to be sure it isn't
-/// the first of two.
-private struct RowName: View {
-    let shown: String
-    let offered: String
-    @Binding var editing: Bool
-    let commit: (String) -> Void
-    let tapped: () -> Void
-    @State private var typed = ""
-    @State private var clicks = ClicksElsewhere()
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        Text(shown)
-            .opacity(editing ? 0 : 1)
-            .frame(maxWidth: editing ? .infinity : nil, alignment: .leading)
-            .onTapGesture(count: 2) { editing = true }
-            .onTapGesture(perform: tapped)
-            .overlay {
-                if editing {
-                    field
-                }
-            }
-    }
-
-    private var field: some View {
-        TextField("Take name", text: $typed)
-            .textFieldStyle(.roundedBorder)
-            .padding(.leading, -6)
-            .padding(.trailing, -4)
-            .focused($focused)
-            .onAppear {
-                typed = offered
-                clicks.watch { editing = false }
-            }
-            .onDisappear { clicks.stop() }
-            .task { focused = true }
-            .onSubmit {
-                editing = false
-                commit(typed)
-            }
-            .onExitCommand { editing = false }
-            .onChange(of: focused) {
-                if !focused { editing = false }
-            }
-    }
-}
-
-/// Calls back on any click in the window that doesn't land in a text
-/// field, which is to say anywhere but the one being typed in.
-@MainActor
-private final class ClicksElsewhere {
-    private var monitor: Any?
-
-    func watch(_ clicked: @escaping @MainActor () -> Void) {
-        stop()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            MainActor.assumeIsolated {
-                if !Self.inTextField(event) {
-                    clicked()
-                }
-            }
-            return event
-        }
-    }
-
-    func stop() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
-        monitor = nil
-    }
-
-    private static func inTextField(_ event: NSEvent) -> Bool {
-        var view = event.window?.contentView?.hitTest(event.locationInWindow)
-        while let current = view {
-            if current is NSTextField || current is NSTextView {
-                return true
-            }
-            view = current.superview
-        }
-        return false
-    }
-}
-
 /// Asks for a name. Return keeps what's typed, even the name offered;
 /// clicking away keeps it only if it was changed; Escape keeps nothing.
 struct TakeNamer: View {
     let name: String
-    var prompt = "Take name"
     let commit: (String) -> Void
     @State private var typed: String
     @State private var done = false
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(name: String, prompt: String = "Take name", commit: @escaping (String) -> Void) {
+    init(name: String, commit: @escaping (String) -> Void) {
         self.name = name
-        self.prompt = prompt
         self.commit = commit
         _typed = State(initialValue: name)
     }
 
     var body: some View {
-        TextField(prompt, text: $typed)
+        TextField("Take name", text: $typed)
             .textFieldStyle(.roundedBorder)
             .frame(width: 220)
             .focused($focused)

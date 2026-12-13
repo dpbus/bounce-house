@@ -286,8 +286,8 @@ private func columns(for laneWidth: CGFloat) -> UInt32 {
     UInt32(max(laneWidth, 0) / columnWidth)
 }
 
-/// Renamed or removed until recording starts, from its menu or by
-/// double-clicking the name.
+/// Renamed in place or removed until recording starts, from its menu
+/// or by double-clicking the name.
 struct TrackHeader: View {
     let channel: Channel
     let editable: Bool
@@ -305,9 +305,6 @@ struct TrackHeader: View {
                     Button("Remove") { remove() }
                 }
             }
-            .popover(isPresented: $renaming, arrowEdge: .trailing) {
-                TakeNamer(name: channel.label ?? "", prompt: "Input \(channel.number)", commit: rename)
-            }
     }
 
     @ViewBuilder
@@ -320,7 +317,7 @@ struct TrackHeader: View {
                     Color.clear.frame(height: 20)
                 }
             }
-            .padding(.leading, 10)
+            .padding(.horizontal, 10)
         } else {
             HStack(spacing: 10) {
                 number
@@ -340,12 +337,12 @@ struct TrackHeader: View {
     }
 
     private var name: some View {
-        Text(channel.label ?? "Input \(channel.number)")
-            .font(.system(size: 14, weight: .medium))
-            .lineLimit(1)
-            .onTapGesture(count: 2) {
-                if editable { renaming = true }
-            }
+        InlineName(
+            shown: channel.label ?? "Input \(channel.number)", offered: channel.label ?? "",
+            prompt: "Input \(channel.number)", editing: $renaming, editable: editable, commit: rename
+        )
+        .font(.system(size: 14, weight: .medium))
+        .lineLimit(1)
     }
 }
 
