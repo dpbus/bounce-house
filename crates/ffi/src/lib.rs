@@ -2,7 +2,7 @@
 //! everything else reads.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bounce_core::app::{App, AppError};
 use bounce_core::app_engine::AppEngine as CoreEngine;
@@ -17,6 +17,10 @@ use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
 use bounce_core::template::Template;
 use bounce_core::timeline::{BounceStatus, SegmentId, Timeline};
+
+use crate::live_clock::LiveClock;
+
+mod live_clock;
 
 uniffi::setup_scaffolding!();
 
@@ -151,6 +155,9 @@ pub struct Meter {
 #[derive(uniffi::Record)]
 pub struct LiveTracks {
     pub window_secs: u64,
+    /// How far into the newest column the view ends, from 0 to 1: draw
+    /// every column this much of a column to the left.
+    pub phase: f32,
     /// One lane per channel, in the snapshot's order.
     pub lanes: Vec<Lane>,
     pub markers: Vec<WaveMarker>,
@@ -320,6 +327,7 @@ pub struct Snapshot {
 #[derive(uniffi::Object)]
 pub struct AppEngine {
     engine: CoreEngine,
+    live_clock: Mutex<LiveClock>,
 }
 
 #[uniffi::export]
@@ -329,7 +337,10 @@ impl AppEngine {
         let settings = Settings::load_or_create()?;
         let last_used = LastUsed::load(&settings::state_path());
         let engine = CoreEngine::start(App::new(settings, last_used));
-        Ok(Arc::new(AppEngine { engine }))
+        Ok(Arc::new(AppEngine {
+            engine,
+            live_clock: Mutex::default(),
+        }))
     }
 
     pub fn inputs(&self) -> Vec<Input> {
@@ -651,14 +662,22 @@ impl AppEngine {
             .collect()
     }
 
-    /// Every input's waveform `columns` wide, or nothing outside a live
+    /// Every input's waveform `columns` wide, for the frame shown at
+    /// `frame_secs` on any steady clock, or nothing outside a live
     /// session. Cheap enough to call every frame.
-    pub fn live_tracks(&self, columns: u32) -> Option<LiveTracks> {
+    pub fn live_tracks(&self, columns: u32, frame_secs: f64) -> Option<LiveTracks> {
         let app = self.engine.lock();
-        let tracks = app.live_tracks(columns as usize)?;
+        let input = &app.recorder()?.input_device;
+        let now = self
+            .live_clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .at(input.sample_position(), input.sample_rate().0, frame_secs);
+        let tracks = app.live_tracks(columns as usize, now)?;
         let takes = app.session().map_or(&[][..], |s| s.timeline().takes());
         Some(LiveTracks {
             window_secs: tracks.window_secs,
+            phase: tracks.phase,
             lanes: tracks
                 .channels
                 .into_iter()

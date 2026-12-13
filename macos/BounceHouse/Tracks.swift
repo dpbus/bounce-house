@@ -5,6 +5,9 @@ let rulerHeight: CGFloat = 40
 /// The ruler's top band, for the time; the takes sit in the band under it.
 private let timeBand: CGFloat = 16
 private let columnWidth: CGFloat = 2
+/// Columns fetched past the live view's right edge, kept out of sight
+/// while their audio is still arriving.
+private let unsettledColumns: UInt32 = 2
 private let meterWidth: CGFloat = 64
 /// Rows at least this tall put the meter on a line under the name.
 private let twoLineHeight: CGFloat = 46
@@ -190,6 +193,9 @@ enum LaneSpan {
 /// Everything the canvases draw from the engine for one frame.
 struct TrackFrame {
     let span: LaneSpan
+    /// How far left of their columns to draw the lanes, markers and
+    /// takes, so the live view scrolls by less than a column.
+    var shift: CGFloat = 0
     let lanes: [Lane]
     let markers: [WaveMarker]
     let takes: [TakeSpan]
@@ -218,8 +224,13 @@ final class FrameSource: @unchecked Sendable {
                 }
             }
         } else if date != self.date || columns != self.columns || self.snapshot?.review != nil {
-            frame = engine.liveTracks(columns: columns).map {
-                TrackFrame(span: .live(windowSecs: $0.windowSecs), lanes: $0.lanes, markers: $0.markers, takes: $0.takes)
+            frame = engine.liveTracks(
+                columns: columns + 1 + unsettledColumns, frameSecs: date.timeIntervalSinceReferenceDate
+            ).map {
+                TrackFrame(
+                    span: .live(windowSecs: $0.windowSecs), shift: CGFloat($0.phase) * columnWidth,
+                    lanes: $0.lanes, markers: $0.markers, takes: $0.takes
+                )
             }
         }
         self.date = date
@@ -363,11 +374,11 @@ private struct TrackCanvas: View {
                     let meter = source < meters.count ? meters[source] : Meter(level: 0, peakHold: 0)
                     let lane = tracks.flatMap { source < $0.lanes.count ? $0.lanes[source] : nil }
                     let rect = CGRect(x: 0, y: top, width: size.width, height: height)
-                    drawRow(meter, lane, in: rect, on: &context)
+                    drawRow(meter, lane, shift: tracks?.shift ?? 0, drawn: drawn, in: rect, on: &context)
                     top += height
                 }
                 guard let tracks else { return }
-                drawMarkers(tracks.markers, height: size.height, on: &context)
+                drawMarkers(tracks.markers, shift: tracks.shift, drawn: drawn, height: size.height, on: context)
                 if let x = playheadX(tracks.span, millis: playhead, width: drawn) {
                     let line = CGRect(x: headerWidth + 1 + x - 0.5, y: 0, width: 1, height: size.height)
                     context.fill(Path(line), with: .color(.white.opacity(0.9)))
@@ -380,7 +391,7 @@ private struct TrackCanvas: View {
     /// The header's meter, the row's dividing line, and its lane. The
     /// backgrounds and grid are drawn under every row first.
     private func drawRow(
-        _ meter: Meter, _ lane: Lane?, in rect: CGRect, on context: inout GraphicsContext
+        _ meter: Meter, _ lane: Lane?, shift: CGFloat, drawn: CGFloat, in rect: CGRect, on context: inout GraphicsContext
     ) {
         let (top, width, rowHeight) = (rect.minY, rect.width, rect.height)
         let laneRect = CGRect(x: headerWidth + 1, y: top, width: width - headerWidth - 1, height: rowHeight)
@@ -389,7 +400,9 @@ private struct TrackCanvas: View {
         drawMeter(meter, in: meterRect(in: rect), on: &context)
 
         if let lane {
-            drawLane(lane, in: laneRect.insetBy(dx: 0, dy: 3), on: &context)
+            var clipped = context
+            clipped.clip(to: Path(CGRect(x: laneRect.minX, y: top, width: drawn, height: rowHeight)))
+            drawLane(lane, in: laneRect.insetBy(dx: 0, dy: 3).offsetBy(dx: -shift, dy: 0), on: &clipped)
         }
     }
 
@@ -487,9 +500,11 @@ private struct TrackCanvas: View {
         return found
     }
 
-    private func drawMarkers(_ markers: [WaveMarker], height: CGFloat, on context: inout GraphicsContext) {
+    private func drawMarkers(_ markers: [WaveMarker], shift: CGFloat, drawn: CGFloat, height: CGFloat, on context: GraphicsContext) {
+        var context = context
+        context.clip(to: Path(CGRect(x: headerWidth + 1, y: 0, width: drawn, height: height)))
         for marker in markers {
-            let x = headerWidth + 1 + CGFloat(marker.column) * columnWidth
+            let x = headerWidth + 1 + CGFloat(marker.column) * columnWidth - shift
             let color = marker.takeColor.map(takeColor) ?? .gray
             context.fill(Path(CGRect(x: x - 0.5, y: 0, width: 1, height: height)), with: .color(color.opacity(0.8)))
         }
@@ -518,7 +533,7 @@ private struct TakeRuler: View {
                 ) else { return }
                 let drawn = CGFloat(columns) * columnWidth
                 drawTime(rulerMarks(tracks.span, width: drawn), width: size.width, on: &context)
-                takeBlocks.blocks = drawTakes(tracks.takes, in: size, on: &context)
+                takeBlocks.blocks = drawTakes(tracks.takes, shift: tracks.shift, drawn: drawn, in: size, on: context)
                 if let x = playheadX(tracks.span, millis: playhead, width: drawn) {
                     var head = Path()
                     head.move(to: CGPoint(x: x - 6, y: 0))
@@ -559,15 +574,19 @@ private struct TakeRuler: View {
         }
     }
 
-    private func drawTakes(_ takes: [TakeSpan], in size: CGSize, on context: inout GraphicsContext) -> [DrawnTakes.Block] {
-        takes.map { take in
-            DrawnTakes.Block(id: take.id, name: take.name, rect: drawTake(take, in: size, on: &context))
+    private func drawTakes(
+        _ takes: [TakeSpan], shift: CGFloat, drawn: CGFloat, in size: CGSize, on context: GraphicsContext
+    ) -> [DrawnTakes.Block] {
+        var context = context
+        context.clip(to: Path(CGRect(x: 0, y: 0, width: drawn, height: size.height)))
+        return takes.map { take in
+            DrawnTakes.Block(id: take.id, name: take.name, rect: drawTake(take, shift: shift, in: size, on: &context))
         }
     }
 
-    private func drawTake(_ take: TakeSpan, in size: CGSize, on context: inout GraphicsContext) -> CGRect {
-        let start = CGFloat(take.startColumn) * columnWidth
-        let end = CGFloat(take.endColumn + 1) * columnWidth
+    private func drawTake(_ take: TakeSpan, shift: CGFloat, in size: CGSize, on context: inout GraphicsContext) -> CGRect {
+        let start = CGFloat(take.startColumn) * columnWidth - shift
+        let end = CGFloat(take.endColumn + 1) * columnWidth - shift
         let block = CGRect(x: start, y: timeBand + 2, width: max(end - start, 2), height: size.height - timeBand - 5)
         let color = takeColor(take.color)
         context.fill(Path(roundedRect: block, cornerRadius: 3), with: .color(color.opacity(0.85)))

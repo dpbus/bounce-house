@@ -28,6 +28,9 @@ pub struct LiveWaveform {
 /// the scene's order, with the takes that fall in that stretch.
 pub struct LiveTracks {
     pub window_secs: u64,
+    /// How far into the newest column `now` is, from 0 to 1, to scroll
+    /// by less than a column.
+    pub phase: f32,
     pub channels: Vec<Vec<Amp>>,
     pub markers: Vec<MarkerColumn>,
     pub takes: Vec<TakeSpan>,
@@ -44,7 +47,7 @@ pub struct TakeSpan {
 impl App {
     /// The live waveform `cols` wide, or `None` outside live mode.
     pub fn live_waveform(&self, cols: usize) -> Option<LiveWaveform> {
-        let (recorder, layout) = self.live_layout(cols)?;
+        let (recorder, layout) = self.live_layout(cols, None)?;
         let history = &recorder.level_history;
         let armed: Vec<usize> = recorder
             .scene
@@ -61,10 +64,10 @@ impl App {
         })
     }
 
-    /// Every input's live waveform `cols` wide, or `None` outside live
-    /// mode.
-    pub fn live_tracks(&self, cols: usize) -> Option<LiveTracks> {
-        let (recorder, layout) = self.live_layout(cols)?;
+    /// Every input's live waveform `cols` wide, ending at `now` on the
+    /// input clock, or `None` outside live mode.
+    pub fn live_tracks(&self, cols: usize, now: u64) -> Option<LiveTracks> {
+        let (recorder, layout) = self.live_layout(cols, Some(now))?;
         let history = &recorder.level_history;
         let channels = recorder
             .scene
@@ -98,13 +101,14 @@ impl App {
             .unwrap_or_default();
         Some(LiveTracks {
             window_secs: history.window_secs(),
+            phase: layout.phase,
             channels,
             markers: self.live_markers(&layout),
             takes,
         })
     }
 
-    fn live_layout(&self, cols: usize) -> Option<(&Recorder, WaveformLayout)> {
+    fn live_layout(&self, cols: usize, now: Option<u64>) -> Option<(&Recorder, WaveformLayout)> {
         let Some(Mode::Live(recorder)) = self.deck().map(|d| &d.mode) else {
             return None;
         };
@@ -115,7 +119,7 @@ impl App {
             recorder.level_history.window_secs(),
             cols,
             recorder.input_device.sample_rate().0 as u64,
-            recorder.input_device.sample_position(),
+            now.unwrap_or_else(|| recorder.input_device.sample_position()),
         );
         Some((recorder, layout))
     }
@@ -148,6 +152,7 @@ struct WaveformLayout {
     /// is "before recording started" — a region with no audio data.
     leftmost_sample: i64,
     samples_per_col: u64,
+    phase: f32,
 }
 
 impl WaveformLayout {
@@ -161,6 +166,7 @@ impl WaveformLayout {
             cols,
             leftmost_sample,
             samples_per_col,
+            phase: (current_sample - current_bucket_start) as f32 / samples_per_col as f32,
         }
     }
 
@@ -231,6 +237,13 @@ mod tests {
     fn current_sample_lands_in_rightmost_column() {
         let layout = layout_at(10, 100, 480_000); // exactly 10s in
         assert_eq!(layout.sample_to_column(480_000), Some(99));
+    }
+
+    #[test]
+    fn phase_is_how_far_into_the_newest_column_now_is() {
+        // 4_800 samples a column; 1_200 into the bucket starting 480_000.
+        assert_eq!(layout_at(10, 100, 480_000).phase, 0.0);
+        assert_eq!(layout_at(10, 100, 481_200).phase, 0.25);
     }
 
     #[test]
