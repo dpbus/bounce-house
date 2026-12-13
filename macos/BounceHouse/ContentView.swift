@@ -1,55 +1,27 @@
 import SwiftUI
 
-struct ContentView: View {
+/// The session's window. Closing it once nothing is recording closes
+/// the session and goes back to the welcome window.
+struct SessionWindow: View {
     @Environment(EngineModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Group {
-            if let error = model.startupError {
-                ContentUnavailableView(
-                    "Couldn't Start",
-                    systemImage: "exclamationmark.triangle",
-                    description: Text(error)
-                )
-            } else if let snapshot = model.snapshot, snapshot.session != nil {
+            if let snapshot = model.snapshot, snapshot.session != nil {
                 SessionView(snapshot: snapshot)
             } else {
-                SetupView()
-            }
-        }
-        .frame(minWidth: 640, minHeight: 460)
-        .preferredColorScheme(.dark)
-    }
-}
-
-struct SetupView: View {
-    @Environment(EngineModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        Form {
-            Picker("Input", selection: $model.selectedInput) {
-                ForEach(model.inputs, id: \.name) { input in
-                    Text("\(input.name) · \(input.channels) in · \(input.sampleRate / 1000) kHz")
-                        .tag(Optional(input.name))
+                ContentUnavailableView {
+                    Label("No Session", systemImage: "waveform")
+                } actions: {
+                    Button("New Session…") { openWindow(id: WindowID.welcome) }
                 }
             }
-            HStack {
-                Button("Refresh") { model.refreshInputs() }
-                Spacer()
-                Button("Start Session") {
-                    Task { await model.startSession() }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.selectedInput == nil)
-            }
-            if let message = model.message {
-                Text(message).foregroundStyle(.red)
-            }
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 520)
-        .padding()
+        .onDisappear {
+            guard model.snapshot?.session != nil, !model.isRolling, model.goHome() else { return }
+            openWindow(id: WindowID.welcome)
+        }
     }
 }
 

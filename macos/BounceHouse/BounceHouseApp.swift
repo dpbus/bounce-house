@@ -5,19 +5,67 @@ struct BounceHouseApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        Window("Bounce House", id: "main") {
-            ContentView()
+        Window("Welcome to Bounce House", id: WindowID.welcome) {
+            WelcomeView()
+                .environment(delegate.model)
+                .preferredColorScheme(.dark)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .windowBackgroundDragBehavior(.enabled)
+        .defaultLaunchBehavior(.presented)
+        .restorationBehavior(.disabled)
+
+        Window("Bounce House", id: WindowID.session) {
+            SessionWindow()
                 .frame(minWidth: 1000, minHeight: 600)
                 .environment(delegate.model)
+                .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1200, height: 760)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .commands {
+            CommandGroup(replacing: .newItem) {
+                NewSessionCommand(model: delegate.model)
+            }
             CommandMenu("Transport") {
                 Button("Record") { delegate.model.record() }
                     .keyboardShortcut("r")
                 Button("Stop") { delegate.model.confirmingStop = true }
                     .keyboardShortcut(".")
             }
+        }
+    }
+}
+
+enum WindowID {
+    static let welcome = "welcome"
+    static let session = "session"
+}
+
+/// File › New Session: back to the welcome window once a session is
+/// done with.
+struct NewSessionCommand: View {
+    let model: EngineModel
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        Button("New Session…") {
+            if model.snapshot?.session == nil || model.goHome() {
+                dismissWindow(id: WindowID.session)
+                openWindow(id: WindowID.welcome)
+            }
+        }
+        .keyboardShortcut("n")
+        .disabled(rolling)
+    }
+
+    private var rolling: Bool {
+        switch model.snapshot?.transport {
+        case .recording, .paused: true
+        default: false
         }
     }
 }

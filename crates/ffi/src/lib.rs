@@ -249,6 +249,12 @@ impl AppEngine {
         self.engine.lock().last_used().input.clone()
     }
 
+    /// Closes the session, back to choosing an input. Refused while
+    /// recording.
+    pub fn go_home(&self) -> Result<(), EngineError> {
+        self.send(Action::GoHome)
+    }
+
     pub fn start_session(&self, input: String) -> Result<(), EngineError> {
         let device = DeviceInfo::list()
             .into_iter()

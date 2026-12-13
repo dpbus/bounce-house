@@ -63,22 +63,35 @@ final class EngineModel {
         }
     }
 
-    func startSession() async {
-        guard let engine, let input = selectedInput else { return }
+    /// Opens a session on the chosen input, saying whether it did.
+    func startSession() async -> Bool {
+        guard let engine, let input = selectedInput else { return false }
         if needsMicrophone(input), await !AVCaptureDevice.requestAccess(for: .audio) {
             message = "Bounce House can't hear your inputs without microphone access. Turn it on in System Settings › Privacy & Security › Microphone."
-            return
+            return false
         }
+        defer { refresh() }
         do {
             try engine.startSession(input: input)
             message = nil
+            return true
         } catch let EngineError.InputUnavailable(why) {
             message = "Couldn't open \(input): \(why)."
             refreshInputs()
         } catch {
             message = describe(error)
         }
-        refresh()
+        return false
+    }
+
+    /// Closes the session to choose an input again, saying whether it
+    /// did. Refused while recording.
+    func goHome() -> Bool {
+        let done = perform { try engine?.goHome() }
+        if done {
+            refreshInputs()
+        }
+        return done
     }
 
     func toggleArmed(_ channel: UInt16) {
