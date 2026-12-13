@@ -133,6 +133,9 @@ impl SessionPeaks {
                 bytes.extend_from_slice(&peak.to_le_bytes());
             }
         }
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
         // Write-then-rename so a crash never leaves a half-written file.
         let tmp = path.with_extension("peaks.tmp");
         fs::write(&tmp, bytes)?;
@@ -358,7 +361,7 @@ mod tests {
     #[test]
     fn save_and_load_roundtrip() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
 
         two_tracks().save(&path).unwrap();
 
@@ -376,7 +379,7 @@ mod tests {
     #[test]
     fn load_rejects_peaks_for_other_tracks() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         two_tracks().save(&path).unwrap();
 
         for indexes in [&[0, 2][..], &[3, 0], &[0], &[0, 3, 4]] {
@@ -388,7 +391,7 @@ mod tests {
     #[test]
     fn load_rejects_files_that_arent_peak_maps() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         for bytes in [&b"nope"[..], &[0u8; HEADER_LEN][..]] {
             std::fs::write(&path, bytes).unwrap();
             let err = SessionPeaks::load(&path, &[]).unwrap_err();
@@ -399,7 +402,7 @@ mod tests {
     #[test]
     fn load_rejects_the_combined_version_1_format() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         let mut bytes = Vec::from(&MAGIC[..]);
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&10u32.to_le_bytes());
@@ -437,7 +440,7 @@ mod tests {
     #[test]
     fn review_peaks_uses_the_saved_map_when_there_is_one() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         two_tracks().save(&path).unwrap();
         let tracks = vec![(0, dir.path().join("a.wav")), (3, dir.path().join("b.wav"))];
 
@@ -451,7 +454,7 @@ mod tests {
     #[test]
     fn review_peaks_scans_the_tracks_when_nothing_is_saved() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         let track = write_wav(&dir.path().join("a.wav"), &[0.4; 20]);
 
         let mut peaks = ReviewPeaks::open(path.clone(), vec![(2, track)], RATE);
@@ -466,7 +469,7 @@ mod tests {
     #[test]
     fn review_peaks_rescans_over_a_corrupt_save() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         std::fs::write(&path, b"garbage").unwrap();
         let track = write_wav(&dir.path().join("a.wav"), &[0.2; 10]);
 
@@ -481,7 +484,7 @@ mod tests {
     #[test]
     fn load_rejects_an_absurd_peak_count() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         let mut bytes = Vec::from(&MAGIC[..]);
         bytes.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
         bytes.extend_from_slice(&10u32.to_le_bytes());
@@ -497,7 +500,7 @@ mod tests {
     #[test]
     fn load_rejects_a_truncated_body() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("session.peaks");
+        let path = dir.path().join("waveform.peaks");
         two_tracks().save(&path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         std::fs::write(&path, &bytes[..bytes.len() - 2]).unwrap();

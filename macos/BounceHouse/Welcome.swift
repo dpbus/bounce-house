@@ -23,6 +23,21 @@ struct WelcomeView: View {
             model.refreshRecentSessions()
             model.refreshTemplates()
         }
+        // A session file opened from Finder comes here when this is the
+        // only window, as on launch.
+        .onOpenURL { url in
+            if model.openSession(at: url) {
+                openWindow(id: WindowID.session)
+            }
+        }
+        // This window is for when no session is open, however one
+        // opens. Closing waits a turn, as one closed while the app is
+        // still launching stays open.
+        .onChange(of: model.snapshot?.session) { _, session in
+            if session != nil {
+                Task { dismissWindow(id: WindowID.welcome) }
+            }
+        }
     }
 
     private var newSession: some View {

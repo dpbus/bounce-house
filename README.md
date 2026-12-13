@@ -165,10 +165,11 @@ the roadmap.
 ```
 ~/Music/BounceHouse/
 ├── Sessions/<timestamp>/
-│   ├── session.toml          tracks, markers, takes, bounce status
-│   ├── session.peaks         the saved review waveform
-│   └── tracks/
-│       └── ch07-Kick.wav     one mono WAV per armed channel
+│   ├── <timestamp>.bhsession tracks, markers, takes, bounce status; opens the session
+│   ├── tracks/
+│   │   └── ch07-Kick.wav     one mono WAV per armed channel, ready to drag into a DAW
+│   └── cache/
+│       └── waveform.peaks    the review waveform, rebuilt from the tracks if deleted
 ├── Bounces/<timestamp>/
 │   └── <take>.mp3            one stereo MP3 per named take
 └── Templates/
@@ -179,8 +180,9 @@ the roadmap.
 └── state.toml                the last input and template you used
 ```
 
-`session.toml` is saved every time something changes, so a crash loses at
-most the last second of audio and nothing you've marked or named.
+The `.bhsession` file is plain TOML, saved every time something changes, so
+a crash loses at most the last second of audio and nothing you've marked or
+named. Older sessions kept it as `session.toml`, which still opens.
 
 ## How it works
 
@@ -203,7 +205,7 @@ crates/core/src/
 ├── capture.rs          one recording in progress (spawns and joins the disk writer)
 ├── player.rs           review: the playhead, playback, waveform, and track meters
 ├── playback.rs         one run of playback over a range of the recording
-├── session.rs          Session: tracks + timeline; saves to session.toml on every change
+├── session.rs          Session: tracks + timeline; saves to its .bhsession on every change
 ├── session_files.rs    where a session's files go
 ├── timeline.rs         markers, takes, and bounce status
 ├── scene.rs            the channel layout: labels and arm states

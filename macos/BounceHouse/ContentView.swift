@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The session's window. Closing it once nothing is recording closes
-/// the session and goes back to the welcome window.
-
+/// the session and goes back to the welcome window. A session file
+/// opened from Finder comes here once this window has been open.
 struct SessionWindow: View {
     @Environment(EngineModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -22,6 +22,9 @@ struct SessionWindow: View {
         .onDisappear {
             guard model.snapshot?.session != nil, !model.isRolling, model.goHome() else { return }
             openWindow(id: WindowID.welcome)
+        }
+        .onOpenURL { url in
+            _ = model.openSession(at: url)
         }
     }
 }

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::bounce::BounceEvent;
 use crate::channel::Channel;
 use crate::paths;
-use crate::session_files::{SessionFiles, session_file_in};
+use crate::session_files::{SESSION_EXTENSION, SessionFiles, find_session_file};
 use crate::settings::Settings;
 use crate::timeline::{
     BounceStatus, MarkerRefusal, Merge, MergeDirection, SegmentId, Take, Timeline,
@@ -63,10 +63,15 @@ impl Session {
     /// settings' and saves it straight away, so a later change to the
     /// setting can't move it.
     pub fn load(dir: &Path, settings: &Settings) -> io::Result<Self> {
-        let text = fs::read_to_string(session_file_in(dir))?;
+        let file = find_session_file(dir)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no session file"))?;
+        let text = fs::read_to_string(&file)?;
         let mut session: Session =
             toml::from_str(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
+        let mut files = SessionFiles::new(dir.to_path_buf(), &session.name, settings);
+        if file.extension().is_some_and(|e| e == SESSION_EXTENSION) {
+            files = files.saved_as(file);
+        }
         match session
             .bounces
             .clone()
@@ -410,9 +415,10 @@ impl Session {
             Err(_) => return,
         };
         let final_path = self.files.session_file();
-        let tmp = final_path.with_extension("toml.tmp");
-        if fs::write(&tmp, &toml).is_ok() {
-            let _ = fs::rename(&tmp, &final_path);
+        let tmp = final_path.with_extension("bhsession.tmp");
+        if fs::write(&tmp, &toml).is_ok() && fs::rename(&tmp, final_path).is_ok() {
+            // One saved before sessions had their own file moves to it.
+            let _ = fs::remove_file(self.files.old_session_file());
         }
     }
 }
@@ -561,7 +567,7 @@ mod tests {
     }
 
     fn read_session_toml(session: &Session) -> String {
-        std::fs::read_to_string(session.dir().join("session.toml")).expect("read session.toml")
+        std::fs::read_to_string(session.files().session_file()).expect("read the session file")
     }
 
     fn populated_session_in(dir: &std::path::Path) -> Session {
@@ -599,7 +605,7 @@ mod tests {
         let mut session = Session::new(SampleRate(48_000), &settings);
         // Trigger a path that calls persist (no dir yet).
         session.stop_recording(0);
-        assert!(!session.dir().join("session.toml").exists());
+        assert!(!session.files().session_file().exists());
     }
 
     #[test]
@@ -631,13 +637,13 @@ mod tests {
     #[test]
     fn persist_writes_after_each_mutation() {
         // Drift protection: every public mutation that affects persisted
-        // state must rewrite session.toml. New mutations need to be
+        // state must rewrite the session file. New mutations need to be
         // added here or this test fails. We delete the file before each
         // call to prove the call itself recreates it (rather than
         // comparing content, which can revert across mutation pairs).
         let dir = tempdir().unwrap();
         let mut session = populated_session_in(dir.path());
-        let toml = session.dir().join("session.toml");
+        let toml = session.files().session_file().to_path_buf();
         assert!(toml.exists(), "start_recording should write");
 
         std::fs::remove_file(&toml).unwrap();
@@ -1104,7 +1110,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let settings = settings_in(dir.path());
         let saved = saved_session_in(dir.path());
-        let file = saved.files().session_file();
+        let file = saved.files().session_file().to_path_buf();
         let text = std::fs::read_to_string(&file).unwrap();
         let older: String = text
             .lines()
@@ -1120,6 +1126,27 @@ mod tests {
     }
 
     #[test]
+    fn a_session_saved_before_its_own_file_type_moves_to_one() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut saved = saved_session_in(dir.path());
+        let old = saved.dir().join("session.toml");
+        std::fs::rename(saved.files().session_file(), &old).unwrap();
+
+        let mut loaded = Session::load(saved.dir(), &settings).expect("load");
+        assert_eq!(loaded.timeline().takes()[0].name, "Verse");
+        loaded.drop_marker(72_000);
+
+        assert!(!old.exists());
+        assert!(saved.files().session_file().exists());
+        saved = Session::load(saved.dir(), &settings).expect("reload");
+        assert_eq!(
+            saved.timeline().markers().len(),
+            loaded.timeline().markers().len()
+        );
+    }
+
+    #[test]
     fn load_fails_without_a_session_file() {
         let dir = tempdir().unwrap();
         let settings = settings_in(dir.path());
@@ -1130,7 +1157,7 @@ mod tests {
     fn load_rejects_a_corrupt_session_file() {
         let dir = tempdir().unwrap();
         let settings = settings_in(dir.path());
-        std::fs::write(session_file_in(dir.path()), "not = [valid").unwrap();
+        std::fs::write(dir.path().join("s.bhsession"), "not = [valid").unwrap();
         let err = Session::load(dir.path(), &settings).err().expect("error");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }

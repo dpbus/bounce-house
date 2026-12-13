@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct BounceHouseApp: App {
@@ -34,6 +35,7 @@ struct BounceHouseApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 NewSessionCommand(model: delegate.model)
+                OpenSessionCommand(model: delegate.model)
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save as Template…") { delegate.model.savingTemplate = true }
@@ -63,6 +65,31 @@ struct BounceHouseApp: App {
 enum WindowID {
     static let welcome = "welcome"
     static let session = "session"
+}
+
+extension UTType {
+    /// A session's `.bhsession` file, which opens it.
+    static let session = UTType(exportedAs: "io.pixelbus.bouncehouse.session")
+}
+
+/// File › Open: a session from anywhere, by its `.bhsession` file.
+struct OpenSessionCommand: View {
+    let model: EngineModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Open…") {
+            model.refreshFolders()
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.session]
+            panel.directoryURL = model.folders.map { URL(fileURLWithPath: ($0.sessions as NSString).expandingTildeInPath) }
+            if panel.runModal() == .OK, let url = panel.url, model.openSession(at: url) {
+                openWindow(id: WindowID.session)
+            }
+        }
+        .keyboardShortcut("o")
+        .disabled(model.isRolling)
+    }
 }
 
 /// File › New Session: back to the welcome window once a session is

@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::channel::Channel;
@@ -6,25 +7,38 @@ use crate::settings::Settings;
 use crate::track::Track;
 
 const TRACKS_DIR: &str = "tracks";
-const SESSION_FILE: &str = "session.toml";
-const PEAK_MAP_FILE: &str = "session.peaks";
+pub const SESSION_EXTENSION: &str = "bhsession";
+/// What a session's file was called before sessions had their own type.
+const OLD_SESSION_FILE: &str = "session.toml";
+/// What can be rebuilt from the tracks, and so is safe to delete.
+const CACHE_DIR: &str = "cache";
+const PEAK_MAP_FILE: &str = "waveform.peaks";
 
-/// Where a session lives on disk: its folder of tracks and saved state,
-/// and its folder of bounces. The bounces folder comes from the
-/// settings unless the session has its own.
+/// Where a session lives on disk: its folder of tracks, the file that
+/// opens it, and its folder of bounces. The bounces folder comes from
+/// the settings unless the session has its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionFiles {
     dir: PathBuf,
+    file: PathBuf,
     bounces: PathBuf,
 }
 
 impl SessionFiles {
-    /// The session called `name`, found in (or to be written to) `dir`.
+    /// The session called `name`, found in (or to be written to) `dir`
+    /// as `<name>.bhsession`.
     pub fn new(dir: PathBuf, name: &str, settings: &Settings) -> Self {
         SessionFiles {
+            file: dir.join(format!("{name}.{SESSION_EXTENSION}")),
             dir,
             bounces: settings.bounces_dir.join(name),
         }
+    }
+
+    /// The same session, saved as `file` instead, for one whose file
+    /// was renamed.
+    pub fn saved_as(self, file: PathBuf) -> Self {
+        SessionFiles { file, ..self }
     }
 
     /// The same session, bouncing to `bounces` instead.
@@ -40,12 +54,17 @@ impl SessionFiles {
         &self.bounces
     }
 
-    pub fn session_file(&self) -> PathBuf {
-        session_file_in(&self.dir)
+    pub fn session_file(&self) -> &Path {
+        &self.file
+    }
+
+    /// Where the session was saved before it had its own file type.
+    pub fn old_session_file(&self) -> PathBuf {
+        self.dir.join(OLD_SESSION_FILE)
     }
 
     pub fn peak_map(&self) -> PathBuf {
-        self.dir.join(PEAK_MAP_FILE)
+        self.dir.join(CACHE_DIR).join(PEAK_MAP_FILE)
     }
 
     pub fn track(&self, track: &Track) -> PathBuf {
@@ -65,8 +84,15 @@ impl SessionFiles {
     }
 }
 
-pub fn session_file_in(dir: &Path) -> PathBuf {
-    dir.join(SESSION_FILE)
+/// The file the session in `dir` was saved in: its `.bhsession`, or
+/// the `session.toml` of one saved before those.
+pub fn find_session_file(dir: &Path) -> Option<PathBuf> {
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().is_some_and(|e| e == SESSION_EXTENSION))
+        .or_else(|| Some(dir.join(OLD_SESSION_FILE)).filter(|path| path.is_file()))
 }
 
 fn track_filename(channel: &Channel) -> String {
@@ -97,9 +123,28 @@ mod tests {
         assert_eq!(files.bounces(), Path::new("/m/bounces/s1"));
         assert_eq!(
             files.session_file(),
-            Path::new("/m/sessions/s1/session.toml")
+            Path::new("/m/sessions/s1/s1.bhsession")
         );
-        assert_eq!(files.peak_map(), Path::new("/m/sessions/s1/session.peaks"));
+        assert_eq!(
+            files.peak_map(),
+            Path::new("/m/sessions/s1/cache/waveform.peaks")
+        );
+    }
+
+    #[test]
+    fn a_session_is_found_by_its_own_file_or_the_old_one() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(find_session_file(dir.path()), None);
+        fs::write(dir.path().join("session.toml"), "").unwrap();
+        assert_eq!(
+            find_session_file(dir.path()),
+            Some(dir.path().join("session.toml"))
+        );
+        fs::write(dir.path().join("Renamed.bhsession"), "").unwrap();
+        assert_eq!(
+            find_session_file(dir.path()),
+            Some(dir.path().join("Renamed.bhsession"))
+        );
     }
 
     #[test]

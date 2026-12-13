@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import AVFoundation
 import Observation
 
@@ -203,6 +204,12 @@ final class EngineModel {
     /// Opens a saved session for review, saying whether it did.
     func openSession(_ path: String) -> Bool {
         perform { try engine?.openSession(path: path) }
+    }
+
+    /// Opens the session a `.bhsession` file, or its folder, belongs to.
+    func openSession(at url: URL) -> Bool {
+        let folder = url.pathExtension == UTType.session.preferredFilenameExtension ? url.deletingLastPathComponent() : url
+        return openSession(folder.path)
     }
 
     func togglePlayback() {
