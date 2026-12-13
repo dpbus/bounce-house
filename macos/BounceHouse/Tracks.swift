@@ -11,8 +11,9 @@ private let twoLineHeight: CGFloat = 46
 private let nameInset: CGFloat = 44
 
 private let separator = Color.black.opacity(0.7)
-private let recordingRegion = Color.red
-private let recordedRegion = Color(red: 0.25, green: 0.47, blue: 0.85)
+/// A region's fill: a deep red while it records, blue once recorded.
+private let recordingRegion = Color(.displayP3, red: 107 / 255, green: 34 / 255, blue: 29 / 255)
+private let recordedRegion = Color(.displayP3, red: 69 / 255, green: 109 / 255, blue: 166 / 255)
 
 /// One row per added input: its header (number, name, meter) and a lane
 /// of its waveform, under a ruler of the takes in view. Live, the lanes
@@ -376,8 +377,6 @@ private struct TrackCanvas: View {
         .accessibilityHidden(true)
     }
 
-    private var region: Color { reviewing ? recordedRegion : recordingRegion }
-
     /// The header's meter, the row's dividing line, and its lane. The
     /// backgrounds and grid are drawn under every row first.
     private func drawRow(
@@ -390,7 +389,7 @@ private struct TrackCanvas: View {
         drawMeter(meter, in: meterRect(in: rect), on: &context)
 
         if let lane {
-            drawLane(lane, region: region, in: laneRect.insetBy(dx: 0, dy: 3), on: &context)
+            drawLane(lane, in: laneRect.insetBy(dx: 0, dy: 3), on: &context)
         }
     }
 
@@ -406,18 +405,18 @@ private struct TrackCanvas: View {
 
     /// Recorded stretches sit in a colored region, like a take being
     /// cut; what's only being listened to is drawn gray with no region.
-    private func drawLane(_ lane: Lane, region color: Color?, in rect: CGRect, on context: inout GraphicsContext) {
-        let armed = color != nil
+    private func drawLane(_ lane: Lane, in rect: CGRect, on context: inout GraphicsContext) {
+        let fill = reviewing ? recordedRegion : recordingRegion
         let count = min(lane.levels.count, lane.recorded.count)
-        let recorded = { (column: Int) in armed && lane.recorded[column] }
+        let recorded = { (column: Int) in lane.recorded[column] }
         for run in runs(count, where: recorded) {
             let region = CGRect(
                 x: rect.minX + CGFloat(run.lowerBound) * columnWidth, y: rect.minY,
                 width: CGFloat(run.count) * columnWidth, height: rect.height
             )
-            let shape = Path(roundedRect: region, cornerRadius: 4)
-            context.fill(shape, with: .color((color ?? .red).opacity(0.55)))
-            context.stroke(shape, with: .color((color ?? .red).opacity(0.9)), lineWidth: 1)
+            let shape = Path(roundedRect: region, cornerRadius: 1)
+            context.fill(shape, with: .color(fill))
+            context.stroke(shape, with: .color(.black), lineWidth: 1)
         }
         let heard = { (column: Int) in lane.levels[column] >= 0 }
         var recordedWave = Path()
@@ -430,7 +429,7 @@ private struct TrackCanvas: View {
                 listeningWave.addPath(wave(lane.levels, part, in: rect))
             }
         }
-        context.fill(listeningWave, with: .color(.white.opacity(armed ? 0.4 : 0.18)))
+        context.fill(listeningWave, with: .color(.white.opacity(0.4)))
         context.fill(recordedWave, with: .color(.white.opacity(0.9)))
     }
 
