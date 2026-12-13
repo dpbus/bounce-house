@@ -10,6 +10,9 @@ final class EngineModel {
     private(set) var engine: AppEngine?
     private(set) var startupError: String?
     private(set) var inputs: [Input] = []
+    /// While the devices are being asked what they are, which a stalled
+    /// one can stretch out.
+    private(set) var findingInputs = false
     private(set) var snapshot: Snapshot?
     private(set) var recentSessions: [PastSession] = []
     var selectedInput: String?
@@ -56,11 +59,18 @@ final class EngineModel {
         engine?.snapshot().bouncesInFlight ?? 0
     }
 
+    /// Asks the devices off the main thread, so one that doesn't answer
+    /// can't freeze the app.
     func refreshInputs() {
-        inputs = engine?.inputs() ?? []
-        if !inputs.contains(where: { $0.name == selectedInput }) {
-            let last = engine?.lastInput()
-            selectedInput = inputs.first { $0.name == last }?.name ?? inputs.first?.name
+        guard let engine, !findingInputs else { return }
+        findingInputs = true
+        Task {
+            let (found, last) = await Task.detached { (engine.inputs(), engine.lastInput()) }.value
+            inputs = found
+            if !found.contains(where: { $0.name == selectedInput }) {
+                selectedInput = found.first { $0.name == last }?.name ?? found.first?.name
+            }
+            findingInputs = false
         }
     }
 
@@ -73,7 +83,7 @@ final class EngineModel {
         }
         defer { refresh() }
         do {
-            try engine.startSession(input: input)
+            try await Task.detached { try engine.startSession(input: input) }.value
             message = nil
             return true
         } catch let EngineError.InputUnavailable(why) {

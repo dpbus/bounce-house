@@ -63,10 +63,14 @@ struct WelcomeView: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                Button("Refresh Inputs", systemImage: "arrow.clockwise") { model.refreshInputs() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Look for inputs again")
+                if model.findingInputs {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Refresh Inputs", systemImage: "arrow.clockwise") { model.refreshInputs() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Look for inputs again")
+                }
             }
             Text(details)
                 .font(.caption)
@@ -84,13 +88,16 @@ struct WelcomeView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(model.selectedInput == nil || starting)
+            .disabled(model.selectedInput == nil || starting || model.findingInputs)
             .padding(.top, 18)
         }
         .frame(width: 340)
     }
 
     private var details: String {
+        if model.findingInputs, model.inputs.isEmpty {
+            return "Looking for inputs…"
+        }
         guard let input = model.inputs.first(where: { $0.name == model.selectedInput }) else {
             return "No inputs found. Connect an interface and refresh."
         }
