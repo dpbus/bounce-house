@@ -201,8 +201,12 @@ final class EngineModel {
         perform { try engine?.togglePlayback() }
     }
 
+    /// Pages the lanes to wherever the playhead lands, as playing does.
     func seek(_ to: Seek) {
         perform { try engine?.seek(to: to) }
+        if let review = snapshot?.review, let engine {
+            zoom.follow(engine.clockMillis(), length: review.lengthMillis)
+        }
     }
 
     /// Live, before recording: the only time the channels can change.
