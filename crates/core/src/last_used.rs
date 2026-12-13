@@ -42,7 +42,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("state.toml");
         let last_used = LastUsed {
-            input: Some("Apollo x8p".into()),
+            input: Some("Interface".into()),
             template: Some("Full band".into()),
         };
         last_used.save(&path);

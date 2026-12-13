@@ -86,18 +86,21 @@ mod tests {
 
     #[test]
     fn errors_from_the_callback_arrive_as_faults() {
-        let (mut on_error, faults) = fault_channel("Apollo");
+        let (mut on_error, faults) = fault_channel("Interface");
         on_error(StreamError::DeviceNotAvailable);
         on_error(StreamError::BufferUnderrun);
 
         let messages: Vec<String> = faults.drain().map(|f| f.to_string()).collect();
-        assert_eq!(messages, ["Apollo disconnected", "Apollo dropped audio"]);
+        assert_eq!(
+            messages,
+            ["Interface disconnected", "Interface dropped audio"]
+        );
         assert_eq!(faults.drain().count(), 0);
     }
 
     #[test]
     fn a_disconnect_marks_the_device_lost_even_once_shown() {
-        let (mut on_error, faults) = fault_channel("Apollo");
+        let (mut on_error, faults) = fault_channel("Interface");
         on_error(StreamError::BufferUnderrun);
         assert!(!faults.lost());
         on_error(StreamError::DeviceNotAvailable);

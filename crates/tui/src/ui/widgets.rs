@@ -208,7 +208,7 @@ fn to_db(level: f32) -> f32 {
 }
 
 /// Color a single cell by its position on the dB scale, not by the bar's peak.
-/// Mirrors Logic's behavior: bottom of bar stays green even when peaks clip.
+/// The bottom of the bar stays green even when peaks clip.
 /// When `dim`, returns the deep-dim variant for inactive/unarmed contexts.
 fn position_color(pos: usize, warn_pos: usize, clip_pos: usize, dim: bool) -> Color {
     match (pos >= clip_pos, pos >= warn_pos, dim) {

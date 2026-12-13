@@ -1125,8 +1125,11 @@ mod tests {
 
     #[test]
     fn the_remembered_item_is_found_by_name() {
-        let names = ["Built-in".to_string(), "Apollo".to_string()];
-        assert_eq!(index_named(&names, Some("Apollo"), String::as_str), Some(1));
+        let names = ["Built-in".to_string(), "Interface".to_string()];
+        assert_eq!(
+            index_named(&names, Some("Interface"), String::as_str),
+            Some(1)
+        );
         assert_eq!(index_named(&names, Some("Gone"), String::as_str), None);
         assert_eq!(index_named(&names, None, String::as_str), None);
     }

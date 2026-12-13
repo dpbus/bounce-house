@@ -650,7 +650,7 @@ mod tests {
         let mut app = App::new(Settings::default(), LastUsed::default());
         app.template_offer = Some(Template {
             name: "Practice".into(),
-            device_name: "Apollo".into(),
+            device_name: "Interface".into(),
             scene: Scene::default(),
             file: Some(file),
         });

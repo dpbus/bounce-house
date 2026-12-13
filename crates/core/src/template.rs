@@ -173,9 +173,9 @@ mod tests {
         let mut scene = template.scene.clone();
         scene.set_label(1, Some("Bass".into()));
 
-        let updated = origin.update(&scene, "Apollo").expect("update");
+        let updated = origin.update(&scene, "Interface").expect("update");
         assert_eq!(updated.name, "band");
-        assert_eq!(updated.device_name, "Apollo");
+        assert_eq!(updated.device_name, "Interface");
         assert_eq!(updated.scene, scene);
     }
 
