@@ -16,6 +16,11 @@ struct BounceHouseApp: App {
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
 
+        Settings {
+            SettingsView(model: delegate.model)
+                .preferredColorScheme(.dark)
+        }
+
         Window("Bounce House", id: WindowID.session) {
             SessionWindow()
                 .frame(minWidth: 1000, minHeight: 600)

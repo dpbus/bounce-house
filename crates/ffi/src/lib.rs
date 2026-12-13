@@ -8,9 +8,11 @@ use bounce_core::app::{App, AppError};
 use bounce_core::app_engine::AppEngine as CoreEngine;
 use bounce_core::audio::DeviceInfo;
 use bounce_core::availability::Unavailable;
+use bounce_core::disk_space;
 use bounce_core::dispatch::{Action, dispatch};
 use bounce_core::last_used::LastUsed;
 use bounce_core::mode::TransportMode;
+use bounce_core::paths::{expand_home_dir, tilde};
 use bounce_core::peak_map::{PeakMap, ScanStatus};
 use bounce_core::player::Seek as CoreSeek;
 use bounce_core::session::{self, Session};
@@ -330,6 +332,21 @@ pub struct Snapshot {
     pub review: Option<Review>,
 }
 
+/// Where sessions, bounces and templates go, with the home folder
+/// written as `~`.
+#[derive(uniffi::Record)]
+pub struct Folders {
+    pub sessions: String,
+    pub bounces: String,
+    pub templates: String,
+}
+
+/// Room left on the disk holding `folder`, which may start with `~`.
+#[uniffi::export]
+pub fn free_bytes(folder: String) -> Option<u64> {
+    disk_space::free_bytes(&expand_home_dir(&folder))
+}
+
 #[derive(uniffi::Object)]
 pub struct AppEngine {
     engine: CoreEngine,
@@ -424,6 +441,27 @@ impl AppEngine {
     /// of one already called that. Refused once recording starts.
     pub fn save_template(&self, name: String) -> Result<(), EngineError> {
         self.send(Action::SaveTemplate(name))
+    }
+
+    pub fn folders(&self) -> Folders {
+        let app = self.engine.lock();
+        let settings = app.settings();
+        Folders {
+            sessions: tilde(&settings.sessions_dir),
+            bounces: tilde(&settings.bounces_dir),
+            templates: tilde(&settings.templates_dir),
+        }
+    }
+
+    /// Points new sessions, bounces and templates at these folders,
+    /// creating them. What's already in the old ones stays there, and a
+    /// session keeps bouncing to the folder it started with.
+    pub fn set_folders(&self, folders: Folders) -> Result<(), EngineError> {
+        self.send(Action::SetFolders {
+            sessions: folders.sessions,
+            bounces: folders.bounces,
+            templates: folders.templates,
+        })
     }
 
     /// The template the last session changed, by name, while it can

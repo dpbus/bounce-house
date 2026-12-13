@@ -167,6 +167,22 @@ final class EngineModel {
         return done
     }
 
+    /// Where sessions, bounces and templates go, for the settings window.
+    private(set) var folders: Folders?
+
+    func refreshFolders() {
+        folders = engine?.folders()
+    }
+
+    /// Throws, rather than showing a message in the session window, so
+    /// the settings window can say what went wrong itself.
+    func setFolders(_ new: Folders) throws {
+        try engine?.setFolders(folders: new)
+        refreshFolders()
+        refreshRecentSessions()
+        listTemplates()
+    }
+
     func refreshRecentSessions() {
         do {
             recentSessions = try engine?.recentSessions() ?? []

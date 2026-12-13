@@ -17,6 +17,9 @@ enum Pro {
     static let lcdLabel = Color(.sRGB, white: 0.5)
     static let inspector = Color(.sRGB, white: 0.15)
     static let paneEdge = Color(.displayP3, red: 53 / 255, green: 53 / 255, blue: 53 / 255)
+    static let settingsWindow = Color(.displayP3, red: 30 / 255, green: 30 / 255, blue: 30 / 255)
+    static let settingsBox = Color(.displayP3, red: 37 / 255, green: 37 / 255, blue: 37 / 255)
+    static let settingsEdge = Color(.displayP3, red: 64 / 255, green: 64 / 255, blue: 64 / 255)
     static let record = Color(red: 0.95, green: 0.23, blue: 0.2)
     static let play = Color(red: 0.2, green: 0.66, blue: 0.32)
 }
