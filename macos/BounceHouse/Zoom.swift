@@ -18,12 +18,16 @@ final class LaneZoom {
     /// Every track's height, unless dragged to its own.
     private(set) var rowHeight: CGFloat = 60
     private var heights: [UInt16: CGFloat] = [:]
+    /// Off once the view is scrolled or zoomed by hand, so playing
+    /// doesn't undo it.
+    @ObservationIgnored private var following = true
 
     var fitsAll: Bool { span >= 1 }
 
     func reset() {
         start = 0
         span = 1
+        following = true
     }
 
     /// Where in the view, from 0 to 1, a moment falls; the middle if
@@ -41,19 +45,30 @@ final class LaneZoom {
         let focus = start + span * anchor
         span = min(max(span * factor, shortest), 1)
         place(focus - span * anchor)
+        following = false
     }
 
     /// Moves the view by `views` of itself.
     func pan(by views: Double) {
         place(start + span * views)
+        following = false
     }
 
-    /// Pages to keep the playhead in view while playing.
+    /// Pages to keep the playhead in view while playing. After the
+    /// view was moved by hand, waits for the playhead to come into view.
     func follow(_ millis: UInt64, length: UInt64) {
         let at = share(millis, of: length)
-        if at < start || at > start + span {
+        if at >= start, at <= start + span {
+            following = true
+        } else if following {
             place(at)
         }
+    }
+
+    /// Follows the playhead again wherever it is, as when it's moved
+    /// or set playing.
+    func resumeFollowing() {
+        following = true
     }
 
     func height(of track: UInt16) -> CGFloat {

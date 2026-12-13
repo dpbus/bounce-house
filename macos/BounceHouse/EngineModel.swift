@@ -206,12 +206,16 @@ final class EngineModel {
     }
 
     func togglePlayback() {
+        if snapshot?.transport != .playing {
+            zoom.resumeFollowing()
+        }
         perform { try engine?.togglePlayback() }
     }
 
     /// Pages the lanes to wherever the playhead lands, as playing does.
     func seek(_ to: Seek) {
         perform { try engine?.seek(to: to) }
+        zoom.resumeFollowing()
         followPlayhead()
     }
 
