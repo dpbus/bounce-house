@@ -93,6 +93,12 @@ impl<'a> MergePlan<'a> {
     pub fn name_source(&self) -> Option<&'a Take> {
         self.target.or(self.source)
     }
+
+    /// The take the merge drops, name and bounce: the source, when the
+    /// target is named too.
+    pub fn replaced(&self) -> Option<&'a Take> {
+        self.target.and(self.source)
+    }
 }
 
 /// What a merge changed: `removed` are the takes it replaced, whose

@@ -65,7 +65,14 @@ final class EngineModel {
         if fresh != snapshot {
             snapshot = fresh
         }
-        if fresh.transport == .playing, let review = fresh.review, let engine {
+        if fresh.transport == .playing {
+            followPlayhead()
+        }
+    }
+
+    /// Pages the lanes to keep the playhead in view, in review.
+    private func followPlayhead() {
+        if let review = snapshot?.review, let engine {
             zoom.follow(engine.clockMillis(), length: review.lengthMillis)
         }
     }
@@ -205,9 +212,7 @@ final class EngineModel {
     /// Pages the lanes to wherever the playhead lands, as playing does.
     func seek(_ to: Seek) {
         perform { try engine?.seek(to: to) }
-        if let review = snapshot?.review, let engine {
-            zoom.follow(engine.clockMillis(), length: review.lengthMillis)
-        }
+        followPlayhead()
     }
 
     /// Live, before recording: the only time the channels can change.
@@ -297,31 +302,29 @@ final class EngineModel {
         perform { try engine?.deleteMarker() }
     }
 
-    func mergePreview(_ segment: UInt64, _ side: MergeSide) -> MergePreview? {
-        engine?.mergePreview(segment: segment, side: side)
+    func mergePreview(_ segment: UInt64, into direction: MergeDirection) -> MergePreview? {
+        engine?.mergePreview(segment: segment, direction: direction)
     }
 
-    func merge(_ segment: UInt64, _ side: MergeSide) {
-        perform { try engine?.mergeSegments(segment: segment, side: side) }
+    func merge(_ segment: UInt64, into direction: MergeDirection) {
+        perform { try engine?.mergeSegments(segment: segment, direction: direction) }
     }
 
-    var bouncesFolder: URL? {
-        engine?.bouncesFolder().map { URL(fileURLWithPath: $0, isDirectory: true) }
+    /// Whether the session has bounces to show, from what's on hand
+    /// rather than asking the disk on every redraw. Every take bounces.
+    var hasBounces: Bool {
+        !(snapshot?.takes.isEmpty ?? true)
     }
 
-    func bounceFile(_ take: String) -> URL? {
-        engine?.bounceFile(id: take).map { URL(fileURLWithPath: $0) }
-    }
-
-    func revealBounces() {
-        if let folder = bouncesFolder {
-            NSWorkspace.shared.open(folder)
+    func showBouncesInFinder() {
+        if let folder = engine?.bouncesFolder() {
+            NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true))
         }
     }
 
-    func revealBounce(_ take: String) {
-        if let file = bounceFile(take) {
-            NSWorkspace.shared.activateFileViewerSelecting([file])
+    func showInFinder(take: String) {
+        if let file = engine?.bounceFile(id: take) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
         }
     }
 

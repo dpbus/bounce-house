@@ -12,7 +12,7 @@ struct ChannelsSheet: View {
 
     /// The input, and the template the session started from, if any.
     private var source: String? {
-        let parts = [model.snapshot?.input, model.snapshot?.template.map { "from “\($0)”" }].compactMap { $0 }
+        let parts = [model.snapshot?.input, model.snapshot?.template.map { "from \(quoted($0))" }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

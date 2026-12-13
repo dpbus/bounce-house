@@ -328,9 +328,7 @@ impl App {
             None => {
                 let mut session =
                     Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
-                session.finish_interrupted_recording();
-                session.remove_partial_bounces();
-                let rebounce = session.takes_to_rebounce();
+                let rebounce = session.recover();
                 (session, rebounce)
             }
         };

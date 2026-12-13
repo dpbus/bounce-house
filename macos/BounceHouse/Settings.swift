@@ -7,22 +7,21 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     let model: EngineModel
     @State private var choosing = false
-    @State private var target = Folder.bounces
+    @State private var target: Folder = \.bounces
     @State private var problem: String?
     @State private var free: [Folder: UInt64] = [:]
     /// Sessions left in the folder recording moved away from.
     @State private var leftBehind: (count: Int, folder: String)?
 
-    enum Folder: Hashable {
-        case sessions, bounces, templates
-    }
+    /// One of the three folders, as its place in `Folders`.
+    typealias Folder = WritableKeyPath<Folders, String>
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 18) {
-                row(.sessions, "Sessions:", "Where recordings are kept")
-                row(.bounces, "Bounces:", "Where new sessions bounce their takes")
-                row(.templates, "Templates:", "Where templates are saved and found")
+                row(\.sessions, "Sessions:", "Where recordings are kept")
+                row(\.bounces, "Bounces:", "Where new sessions bounce their takes")
+                row(\.templates, "Templates:", "Where templates are saved and found")
                 GridRow {
                     Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
                     footer
@@ -32,7 +31,7 @@ struct SettingsView: View {
             .padding(.vertical, 22)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Pro.settingsBox, in: box)
-            .overlay(box.strokeBorder(Pro.settingsEdge, lineWidth: 0.5))
+            .overlay(box.strokeBorder(Pro.settingsBorder, lineWidth: 0.5))
         }
         .padding(20)
         .frame(width: 590)
@@ -107,24 +106,26 @@ struct SettingsView: View {
         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
     }
 
-    /// The disks holding sessions and bounces, where the audio goes.
+    /// The disks holding sessions and bounces, where the audio goes,
+    /// asked off the main thread since a sleeping drive is slow to answer.
     private func measure() {
-        for folder in [Folder.sessions, .bounces] {
-            free[folder] = freeBytes(folder: path(of: folder))
+        let sessions = path(of: \.sessions)
+        let bounces = path(of: \.bounces)
+        Task {
+            let room = await Task.detached {
+                (freeBytes(folder: sessions), freeBytes(folder: bounces))
+            }.value
+            free[\.sessions] = room.0
+            free[\.bounces] = room.1
         }
     }
 
     private func room(_ folder: Folder) -> String? {
-        free[folder].map(size)
+        free[folder].map(diskSize)
     }
 
     private func path(of folder: Folder) -> String {
-        guard let folders = model.folders else { return "" }
-        switch folder {
-        case .sessions: return folders.sessions
-        case .bounces: return folders.bounces
-        case .templates: return folders.templates
-        }
+        model.folders?[keyPath: folder] ?? ""
     }
 
     private func url(of folder: Folder) -> URL? {
@@ -135,17 +136,13 @@ struct SettingsView: View {
 
     private func set(_ folder: Folder, to path: String) {
         guard var folders = model.folders else { return }
-        switch folder {
-        case .sessions: folders.sessions = path
-        case .bounces: folders.bounces = path
-        case .templates: folders.templates = path
-        }
+        folders[keyPath: folder] = path
         let before = model.folders?.sessions
         let recorded = model.recentSessions.count
         do {
             try model.setFolders(folders)
             problem = nil
-            if folder == .sessions, let before, before != model.folders?.sessions, recorded > 0 {
+            if folder == \.sessions, let before, before != model.folders?.sessions, recorded > 0 {
                 leftBehind = (recorded, before)
             }
             measure()
@@ -156,7 +153,7 @@ struct SettingsView: View {
 }
 
 /// As the TUI shows it: whole gigabytes, then terabytes to one place.
-private func size(_ bytes: UInt64) -> String {
+private func diskSize(_ bytes: UInt64) -> String {
     let gigabytes = Double(bytes) / 1_000_000_000
     return gigabytes >= 1000
         ? String(format: "%.1f TB", gigabytes / 1000)

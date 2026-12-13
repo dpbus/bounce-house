@@ -39,9 +39,9 @@ struct BounceHouseApp: App {
                 Button("Save as Template…") { delegate.model.savingTemplate = true }
                     .disabled(!delegate.model.canChooseChannels)
                 Divider()
-                Button("Show Bounces in Finder") { delegate.model.revealBounces() }
+                Button("Show Bounces in Finder") { delegate.model.showBouncesInFinder() }
                     .keyboardShortcut("b", modifiers: [])
-                    .disabled(delegate.model.snapshot?.session == nil)
+                    .disabled(!delegate.model.hasBounces)
             }
             CommandGroup(after: .toolbar) {
                 ZoomCommands(model: delegate.model)

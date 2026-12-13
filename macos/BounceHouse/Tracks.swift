@@ -64,7 +64,7 @@ struct TracksView: View {
                 Rectangle().fill(separator).frame(width: 1)
                 TakeRuler(
                     engine: engine, frames: frames, snapshot: snapshot, stretch: stretch,
-                    seekToX: seek(toX:), seekToTake: seek(toTake:)
+                    seekToX: seek(toX:), seekToSample: seek(toSample:)
                 )
             }
             .frame(height: rulerHeight)
@@ -114,9 +114,9 @@ struct TracksView: View {
         seek(.millis(millis: stretch.lowerBound + UInt64(min(x / drawn, 1) * span)))
     }
 
-    private func seek(toTake id: String) {
-        guard snapshot.review != nil, let take = snapshot.takes.first(where: { $0.id == id }) else { return }
-        seek(.sample(sample: take.segment))
+    private func seek(toSample sample: UInt64) {
+        guard snapshot.review != nil else { return }
+        seek(.sample(sample: sample))
     }
 
     /// Spreading two fingers zooms in on where they started: along the
@@ -523,8 +523,8 @@ private struct TakeRuler: View {
     let snapshot: Snapshot
     let stretch: ClosedRange<UInt64>?
     let seekToX: (CGFloat) -> Void
-    let seekToTake: (String) -> Void
-    @State private var takeBlocks = DrawnTakes()
+    let seekToSample: (UInt64) -> Void
+    @State private var hits = RulerHits()
     /// Whether the drag under way caught the playhead, decided when it
     /// starts. Gesture state, so a cancelled drag clears it too.
     @GestureState private var grabbed: Bool?
@@ -540,10 +540,10 @@ private struct TakeRuler: View {
                 ) else { return }
                 let drawn = CGFloat(columns) * columnWidth
                 drawTime(rulerMarks(tracks.span, width: drawn), width: size.width, on: &context)
-                takeBlocks.blocks = drawTakes(tracks.takes, shift: tracks.shift, drawn: drawn, in: size, on: context)
-                takeBlocks.playhead = playheadX(tracks.span, millis: playhead, width: drawn)
-                takeBlocks.drawn = drawn
-                if let x = takeBlocks.playhead {
+                hits.takes = drawTakes(tracks.takes, shift: tracks.shift, drawn: drawn, in: size, on: context)
+                hits.playheadX = playheadX(tracks.span, millis: playhead, width: drawn)
+                hits.width = drawn
+                if let x = hits.playheadX {
                     var head = Path()
                     head.move(to: CGPoint(x: x - 6, y: 0))
                     head.addLine(to: CGPoint(x: x + 6, y: 0))
@@ -557,8 +557,8 @@ private struct TakeRuler: View {
         .accessibilityHidden(true)
         .gesture(scrub)
         .onTapGesture { location in
-            if let block = takeBlocks.blocks.last(where: { $0.rect.contains(location) }) {
-                seekToTake(block.id)
+            if let take = hits.takes.last(where: { $0.rect.contains(location) }) {
+                seekToSample(take.start)
             } else {
                 seekToX(location.x)
             }
@@ -571,10 +571,10 @@ private struct TakeRuler: View {
         DragGesture(minimumDistance: 2)
             .updating($grabbed) { value, grabbed, _ in
                 if grabbed == nil {
-                    grabbed = takeBlocks.playhead.map { abs(value.startLocation.x - $0) <= handleReach } ?? false
+                    grabbed = hits.playheadX.map { abs(value.startLocation.x - $0) <= handleReach } ?? false
                 }
                 if grabbed == true {
-                    seekToX(min(max(value.location.x, 0), takeBlocks.drawn))
+                    seekToX(min(max(value.location.x, 0), hits.width))
                 }
             }
     }
@@ -605,11 +605,11 @@ private struct TakeRuler: View {
 
     private func drawTakes(
         _ takes: [TakeSpan], shift: CGFloat, drawn: CGFloat, in size: CGSize, on context: GraphicsContext
-    ) -> [DrawnTakes.Block] {
+    ) -> [RulerHits.Take] {
         var context = context
         context.clip(to: Path(CGRect(x: 0, y: 0, width: drawn, height: size.height)))
         return takes.map { take in
-            DrawnTakes.Block(id: take.id, rect: drawTake(take, shift: shift, in: size, on: &context))
+            RulerHits.Take(start: take.segment, rect: drawTake(take, shift: shift, in: size, on: &context))
         }
     }
 
@@ -642,15 +642,16 @@ private struct TakeRuler: View {
 /// Where the ruler last drew each take and the playhead, to find what
 /// was clicked or grabbed. A plain class, so drawing it doesn't redraw
 /// the view.
-private final class DrawnTakes {
-    struct Block {
-        let id: String
+private final class RulerHits {
+    struct Take {
+        /// Where the take starts, in samples.
+        let start: UInt64
         let rect: CGRect
     }
 
-    var blocks: [Block] = []
-    var playhead: CGFloat?
-    var drawn: CGFloat = 0
+    var takes: [Take] = []
+    var playheadX: CGFloat?
+    var width: CGFloat = 0
 }
 
 /// The lower edge of a track's header: drag it to make the track taller

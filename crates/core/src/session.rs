@@ -94,10 +94,19 @@ impl Session {
             .map(Path::to_path_buf)
     }
 
-    /// Takes a session just loaded from disk saved mid-bounce: whatever
-    /// was bouncing them ended with the last run. Only meaningful straight
-    /// after `load`; on a live session these are still bouncing.
-    pub fn takes_to_rebounce(&self) -> Vec<Take> {
+    /// Picks up a session just loaded from disk where the last run left
+    /// it: finishes a recording a crash cut off, clears bounces left half
+    /// written, and returns the takes whose bounces start over. Only for
+    /// a freshly loaded session; on a live one those are still bouncing.
+    pub fn recover(&mut self) -> Vec<Take> {
+        self.finish_interrupted_recording();
+        self.remove_partial_bounces();
+        self.takes_to_rebounce()
+    }
+
+    /// Takes saved mid-bounce: whatever was bouncing them ended with the
+    /// last run.
+    fn takes_to_rebounce(&self) -> Vec<Take> {
         self.timeline
             .takes()
             .iter()
@@ -301,10 +310,9 @@ impl Session {
         Some(tracks)
     }
 
-    /// Deletes bounces an earlier run left half written. Only for a
-    /// session just loaded: its unfinished takes bounce again from the
-    /// start, and nothing else is writing to its folder.
-    pub fn remove_partial_bounces(&self) {
+    /// Deletes bounces an earlier run left half written; their takes
+    /// bounce again from the start.
+    fn remove_partial_bounces(&self) {
         let Ok(entries) = fs::read_dir(self.files.bounces()) else {
             return;
         };
@@ -319,7 +327,7 @@ impl Session {
     /// writer flushed every track once a second, so the shortest track
     /// says how far the recording got. Unnamed markers past that are
     /// dropped; one bounding a take is kept, and the recording ends there.
-    pub fn finish_interrupted_recording(&mut self) {
+    fn finish_interrupted_recording(&mut self) {
         if !self.has_recording() || self.end_sample.is_some() {
             return;
         }

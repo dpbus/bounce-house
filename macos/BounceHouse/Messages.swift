@@ -1,4 +1,17 @@
-import Foundation
+import SwiftUI
+
+/// A name in curly quotes, as dialogs and labels show one.
+func quoted(_ name: String) -> String {
+    "\u{201C}\(name)\u{201D}"
+}
+
+@MainActor
+extension Binding where Value == Bool {
+    /// True while `value` holds something; setting false clears it.
+    init<T>(present value: Binding<T?>) {
+        self.init { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
+    }
+}
 
 func describe(_ error: Error) -> String {
     switch error {

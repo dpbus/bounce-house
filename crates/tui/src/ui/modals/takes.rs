@@ -482,12 +482,12 @@ fn merge_message(
                 .map_or_else(|| "this segment".to_string(), |t| quoted(&t.name));
             format!("Merge {label} into…")
         }
-        Some(plan) => match (plan.name_source(), plan.source.zip(plan.target)) {
+        Some(plan) => match (plan.name_source(), plan.replaced()) {
             (None, _) => format!(
                 "Removes the marker at {}",
                 hmmss(timeline.secs_at(plan.boundary_sample))
             ),
-            (Some(kept), Some((dropped, _))) => {
+            (Some(kept), Some(dropped)) => {
                 format!("{} replaces {}", quoted(&kept.name), quoted(&dropped.name))
             }
             (Some(kept), None) => format!(

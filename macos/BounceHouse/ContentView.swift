@@ -58,13 +58,7 @@ struct SessionView: View {
             HStack(spacing: 0) {
                 tracks
                 if model.showingTakes {
-                    TakesList(
-                        takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment,
-                        seek: snapshot.review == nil ? nil : { model.seek(.sample(sample: $0)) },
-                        mergePreview: model.mergePreview, merge: model.merge, delete: model.deleteTake,
-                        bounceFile: model.bounceFile, revealBounce: model.revealBounce,
-                        bouncesFolder: model.bouncesFolder, revealBounces: model.revealBounces
-                    )
+                    TakesList(takes: snapshot.takes, unnamed: snapshot.unnamed, reviewing: snapshot.review != nil)
                     .background(Pro.inspector)
                     .paneEdge()
                     .frame(width: takesWidth)
@@ -148,9 +142,9 @@ struct SessionView: View {
                     .allowsHitTesting(false)
             }
             .background(Pro.toolbar)
-        .overlay(alignment: .bottom) {
-            Color.black.frame(height: 2)
-        }
+            .overlay(alignment: .bottom) {
+                Color.black.frame(height: 2)
+            }
     }
 
     /// The session, and whether it's recording or being reviewed.
@@ -169,7 +163,7 @@ struct SessionView: View {
             ControlDisplay(engine: model.engine, snapshot: snapshot)
                 .popover(isPresented: naming, arrowEdge: .bottom) {
                     if let target = model.naming {
-                        TakeNamer(name: target.name) { model.name(target, as: $0) }
+                        NamePopover(name: target.name) { model.name(target, as: $0) }
                             .id(target)
                     }
                 }
@@ -212,7 +206,8 @@ struct SessionView: View {
     }
 
     private var naming: Binding<Bool> {
-        Binding { model.naming != nil } set: { if !$0 { model.naming = nil } }
+        @Bindable var model = model
+        return Binding(present: $model.naming)
     }
 
     /// Ends a take where recording is, then offers to name it.
@@ -232,18 +227,10 @@ struct SessionView: View {
 struct TakesList: View {
     let takes: [TakeRow]
     let unnamed: [UnnamedSegment]
-    let rename: (String, String) -> Void
-    let name: (UInt64, String) -> Void
-    /// Jumps to where a row starts, in samples, once there's a
-    /// recording to jump around.
-    let seek: ((UInt64) -> Void)?
-    let mergePreview: (UInt64, MergeSide) -> MergePreview?
-    let merge: (UInt64, MergeSide) -> Void
-    let delete: (String) -> Void
-    let bounceFile: (String) -> URL?
-    let revealBounce: (String) -> Void
-    let bouncesFolder: URL?
-    let revealBounces: () -> Void
+    /// Clicking a row jumps to its start once there's a recording to
+    /// jump around.
+    let reviewing: Bool
+    @Environment(EngineModel.self) private var model
     @State private var naming: UInt64?
     @State private var merging: Merging?
     @State private var deleting: TakeRow?
@@ -251,7 +238,7 @@ struct TakesList: View {
     /// A merge waiting on the question that says what it will do.
     private struct Merging {
         let segment: UInt64
-        let side: MergeSide
+        let direction: MergeDirection
         let preview: MergePreview
     }
 
@@ -282,8 +269,10 @@ struct TakesList: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(rows) { row in
+                let rows = rows
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     rowView(row)
+                        .contextMenu { menu(for: row, at: index, of: rows.count) }
                 }
             }
             .padding(.vertical, 6)
@@ -294,30 +283,31 @@ struct TakesList: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if bouncesFolder != nil {
+            if !takes.isEmpty {
                 footer
             }
         }
-        .confirmationDialog(mergeTitle, isPresented: isPresent($merging), presenting: merging) { merging in
+        .confirmationDialog(
+            merging.map { mergeTitle($0.preview) } ?? "", isPresented: Binding(present: $merging), presenting: merging
+        ) { merging in
             Button("Merge", role: merging.preview.replaced == nil ? nil : .destructive) {
-                merge(merging.segment, merging.side)
+                model.merge(merging.segment, into: merging.direction)
             }
         } message: { merging in
             Text(mergeMessage(merging.preview))
         }
         .confirmationDialog(
-            "Delete \u{201C}\(deleting?.name ?? "")\u{201D}?", isPresented: isPresent($deleting), presenting: deleting
+            "Delete \(quoted(deleting?.name ?? ""))?", isPresented: Binding(present: $deleting), presenting: deleting
         ) { take in
-            Button("Delete", role: .destructive) { delete(take.id) }
+            Button("Delete", role: .destructive) { model.deleteTake(take.id) }
         } message: { _ in
             Text("Its MP3 is deleted too. The markers stay, so the stretch can be named again.")
         }
     }
 
-    private var mergeTitle: String {
-        guard let preview = merging?.preview else { return "" }
+    private func mergeTitle(_ preview: MergePreview) -> String {
         if let kept = preview.kept {
-            return preview.replaced == nil ? "Extend \u{201C}\(kept)\u{201D}?" : "Merge into \u{201C}\(kept)\u{201D}?"
+            return preview.replaced == nil ? "Extend \(quoted(kept))?" : "Merge into \(quoted(kept))?"
         }
         return "Remove the marker at \(clock(preview.markerSecs))?"
     }
@@ -328,23 +318,25 @@ struct TakesList: View {
         let span = "\(clock(preview.startSecs)) – \(clock(preview.endSecs))"
         switch (preview.kept, preview.replaced) {
         case (let kept?, let replaced?):
-            return "\u{201C}\(kept)\u{201D} becomes \(span) and bounces again. \u{201C}\(replaced)\u{201D} and its MP3 are deleted."
+            return "\(quoted(kept)) becomes \(span) and bounces again. \(quoted(replaced)) and its MP3 are deleted."
         case (let kept?, nil):
-            return "\u{201C}\(kept)\u{201D} becomes \(span) and bounces again."
+            return "\(quoted(kept)) becomes \(span) and bounces again."
         default:
             return "The two unnamed stretches become one."
         }
     }
 
-    private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
-        Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
+    private func seek(_ segment: UInt64) {
+        if reviewing {
+            model.seek(.sample(sample: segment))
+        }
     }
 
     /// Opens the session's bounces, as B does from anywhere.
     private var footer: some View {
         VStack(spacing: 0) {
             Color.black.opacity(0.4).frame(height: 1)
-            Button(action: revealBounces) {
+            Button(action: model.showBouncesInFinder) {
                 Label("Show Bounces in Finder", systemImage: "folder")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
@@ -358,33 +350,33 @@ struct TakesList: View {
         .background(Pro.inspector)
     }
 
+    /// Built with every redraw, so it asks the engine nothing until a
+    /// choice is made: a row's place says whether it has neighbors.
     @ViewBuilder
-    private func menu(for row: Row) -> some View {
+    private func menu(for row: Row, at index: Int, of count: Int) -> some View {
         switch row {
         case .take(let take):
             Button("Rename…") { naming = row.id }
-            Button("Show in Finder") { revealBounce(take.id) }
-                .disabled(bounceFile(take.id) == nil)
+            Button("Show in Finder") { model.showInFinder(take: take.id) }
+                .disabled(take.bounce != .done)
         case .unnamed:
             Button("Name…") { naming = row.id }
         }
         Divider()
-        mergeButton(row, .above, "Merge with Above")
-        mergeButton(row, .below, "Merge with Below")
+        Button("Merge with Above") { askToMerge(row, into: .above) }
+            .disabled(index == 0)
+        Button("Merge with Below") { askToMerge(row, into: .below) }
+            .disabled(index == count - 1)
         if case .take(let take) = row {
             Divider()
             Button("Delete Take…") { deleting = take }
         }
     }
 
-    private func mergeButton(_ row: Row, _ side: MergeSide, _ title: String) -> some View {
-        let preview = mergePreview(row.id, side)
-        return Button(title) {
-            if let preview {
-                merging = Merging(segment: row.id, side: side, preview: preview)
-            }
+    private func askToMerge(_ row: Row, into direction: MergeDirection) {
+        if let preview = model.mergePreview(row.id, into: direction) {
+            merging = Merging(segment: row.id, direction: direction, preview: preview)
         }
-        .disabled(preview == nil)
     }
 
     /// Plain SwiftUI, as the rows are: `ContentUnavailableView` is drawn
@@ -417,8 +409,7 @@ struct TakesList: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
-        .onTapGesture { seek?(row.id) }
-        .contextMenu { menu(for: row) }
+        .onTapGesture { seek(row.id) }
     }
 
     private func editing(_ row: UInt64) -> Binding<Bool> {
@@ -430,9 +421,9 @@ struct TakesList: View {
             RoundedRectangle(cornerRadius: 2).fill(takeColor(take.color)).frame(width: 4, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 InlineName(shown: take.name, offered: take.name, prompt: "Take name", editing: editing(take.segment)) {
-                    rename(take.id, $0)
+                    model.renameTake(take.id, to: $0)
                 } tapped: {
-                    seek?(take.segment)
+                    seek(take.segment)
                 }
                 times(take.startSecs, take.endSecs)
             }
@@ -446,9 +437,9 @@ struct TakesList: View {
             RoundedRectangle(cornerRadius: 2).strokeBorder(.secondary, lineWidth: 1).frame(width: 4, height: 28)
             VStack(alignment: .leading, spacing: 2) {
                 InlineName(shown: "Unnamed", offered: segment.suggestedName, prompt: "Take name", editing: editing(segment.segment)) {
-                    name(segment.segment, $0)
+                    model.nameSegment(segment.segment, as: $0)
                 } tapped: {
-                    seek?(segment.segment)
+                    seek(segment.segment)
                 }
                 .foregroundStyle(.secondary)
                 times(segment.startSecs, segment.endSecs)
@@ -464,9 +455,10 @@ struct TakesList: View {
     }
 }
 
-/// Asks for a name. Return keeps what's typed, even the name offered;
-/// clicking away keeps it only if it was changed; Escape keeps nothing.
-struct TakeNamer: View {
+/// Asks for a name in a popover. Return keeps what's typed, even the
+/// name offered; clicking away keeps it only if it was changed; Escape
+/// keeps nothing.
+struct NamePopover: View {
     let name: String
     let commit: (String) -> Void
     @State private var typed: String

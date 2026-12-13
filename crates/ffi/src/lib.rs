@@ -18,7 +18,9 @@ use bounce_core::player::Seek as CoreSeek;
 use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
 use bounce_core::template::Template;
-use bounce_core::timeline::{BounceStatus, MergeDirection, SegmentId, Timeline};
+use bounce_core::timeline::{
+    BounceStatus, MergeDirection as CoreMergeDirection, SegmentId, Timeline,
+};
 
 use crate::live_clock::LiveClock;
 
@@ -187,6 +189,8 @@ pub struct WaveMarker {
 #[derive(uniffi::Record)]
 pub struct TakeSpan {
     pub id: String,
+    /// Where it starts, in samples, to seek to.
+    pub segment: u64,
     pub start_column: u32,
     pub end_column: u32,
     pub name: String,
@@ -338,16 +342,16 @@ pub struct Snapshot {
 
 /// Which neighbor a segment merges into.
 #[derive(uniffi::Enum, Clone, Copy)]
-pub enum MergeSide {
+pub enum MergeDirection {
     Above,
     Below,
 }
 
-impl From<MergeSide> for MergeDirection {
-    fn from(side: MergeSide) -> Self {
-        match side {
-            MergeSide::Above => MergeDirection::Above,
-            MergeSide::Below => MergeDirection::Below,
+impl From<MergeDirection> for CoreMergeDirection {
+    fn from(direction: MergeDirection) -> Self {
+        match direction {
+            MergeDirection::Above => CoreMergeDirection::Above,
+            MergeDirection::Below => CoreMergeDirection::Below,
         }
     }
 }
@@ -635,18 +639,13 @@ impl AppEngine {
 
     /// What merging the segment starting at `segment` into its neighbor
     /// would do, or nothing when there's no neighbor that way.
-    pub fn merge_preview(&self, segment: u64, side: MergeSide) -> Option<MergePreview> {
+    pub fn merge_preview(&self, segment: u64, direction: MergeDirection) -> Option<MergePreview> {
         let app = self.engine.lock();
         let timeline = app.session()?.timeline();
-        let plan = timeline.plan_merge(SegmentId::starting_at(segment), side.into())?;
-        let kept = plan.name_source();
-        let replaced = [plan.source, plan.target]
-            .into_iter()
-            .flatten()
-            .find(|take| kept.is_some_and(|kept| kept.id != take.id));
+        let plan = timeline.plan_merge(SegmentId::starting_at(segment), direction.into())?;
         Some(MergePreview {
-            kept: kept.map(|take| take.name.clone()),
-            replaced: replaced.map(|take| take.name.clone()),
+            kept: plan.name_source().map(|take| take.name.clone()),
+            replaced: plan.replaced().map(|take| take.name.clone()),
             start_secs: timeline.secs_at(plan.start_sample),
             end_secs: timeline.secs_at(plan.end_sample),
             marker_secs: timeline.secs_at(plan.boundary_sample),
@@ -655,10 +654,14 @@ impl AppEngine {
 
     /// Merges by removing the marker between the two. The merged take
     /// bounces again; the MP3s it replaces are deleted.
-    pub fn merge_segments(&self, segment: u64, side: MergeSide) -> Result<(), EngineError> {
+    pub fn merge_segments(
+        &self,
+        segment: u64,
+        direction: MergeDirection,
+    ) -> Result<(), EngineError> {
         self.send(Action::MergeSegments {
             source: SegmentId::starting_at(segment),
-            target: side.into(),
+            target: direction.into(),
         })
     }
 
@@ -850,6 +853,7 @@ impl AppEngine {
                     let take = takes.iter().find(|t| t.id == span.take)?;
                     Some(TakeSpan {
                         id: take.id.to_string(),
+                        segment: take.start_sample,
                         start_column: span.start_col as u32,
                         end_column: span.end_col as u32,
                         name: take.name.clone(),
@@ -1076,6 +1080,7 @@ fn review_takes(timeline: &Timeline, layout: &ReviewLayout) -> Vec<TakeSpan> {
         .filter(|t| t.end_sample > layout.start && t.start_sample < layout.end)
         .map(|t| TakeSpan {
             id: t.id.to_string(),
+            segment: t.start_sample,
             start_column: layout.column(t.start_sample),
             end_column: layout.column(t.end_sample),
             name: t.name.clone(),
