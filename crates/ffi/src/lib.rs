@@ -18,7 +18,7 @@ use bounce_core::player::Seek as CoreSeek;
 use bounce_core::session::{self, Session};
 use bounce_core::settings::{self, Settings};
 use bounce_core::template::Template;
-use bounce_core::timeline::{BounceStatus, SegmentId, Timeline};
+use bounce_core::timeline::{BounceStatus, MergeDirection, SegmentId, Timeline};
 
 use crate::live_clock::LiveClock;
 
@@ -332,6 +332,34 @@ pub struct Snapshot {
     pub review: Option<Review>,
 }
 
+/// Which neighbor a segment merges into.
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum MergeSide {
+    Above,
+    Below,
+}
+
+impl From<MergeSide> for MergeDirection {
+    fn from(side: MergeSide) -> Self {
+        match side {
+            MergeSide::Above => MergeDirection::Above,
+            MergeSide::Below => MergeDirection::Below,
+        }
+    }
+}
+
+/// What a merge would do, to ask before doing it. The merged take keeps
+/// `kept`'s name, the neighbor's if it has one; `replaced` is a take
+/// whose name and MP3 go. Neither named only removes the marker.
+#[derive(uniffi::Record)]
+pub struct MergePreview {
+    pub kept: Option<String>,
+    pub replaced: Option<String>,
+    pub start_secs: u64,
+    pub end_secs: u64,
+    pub marker_secs: u64,
+}
+
 /// Where sessions, bounces and templates go, with the home folder
 /// written as `~`.
 #[derive(uniffi::Record)]
@@ -598,6 +626,44 @@ impl AppEngine {
     pub fn name_segment(&self, segment: u64, name: String) -> Result<(), EngineError> {
         let segment = SegmentId::starting_at(segment);
         self.send(Action::CreateTake { segment, name })
+    }
+
+    /// What merging the segment starting at `segment` into its neighbor
+    /// would do, or nothing when there's no neighbor that way.
+    pub fn merge_preview(&self, segment: u64, side: MergeSide) -> Option<MergePreview> {
+        let app = self.engine.lock();
+        let timeline = app.session()?.timeline();
+        let plan = timeline.plan_merge(SegmentId::starting_at(segment), side.into())?;
+        let kept = plan.name_source();
+        let replaced = [plan.source, plan.target]
+            .into_iter()
+            .flatten()
+            .find(|take| kept.is_some_and(|kept| kept.id != take.id));
+        Some(MergePreview {
+            kept: kept.map(|take| take.name.clone()),
+            replaced: replaced.map(|take| take.name.clone()),
+            start_secs: timeline.secs_at(plan.start_sample),
+            end_secs: timeline.secs_at(plan.end_sample),
+            marker_secs: timeline.secs_at(plan.boundary_sample),
+        })
+    }
+
+    /// Merges by removing the marker between the two. The merged take
+    /// bounces again; the MP3s it replaces are deleted.
+    pub fn merge_segments(&self, segment: u64, side: MergeSide) -> Result<(), EngineError> {
+        self.send(Action::MergeSegments {
+            source: SegmentId::starting_at(segment),
+            target: side.into(),
+        })
+    }
+
+    /// Takes the name off a take and deletes its MP3. Its markers stay,
+    /// so the stretch is there to name again.
+    pub fn delete_take(&self, id: String) -> Result<(), EngineError> {
+        let Ok(take_id) = uuid::Uuid::parse_str(&id) else {
+            return Ok(());
+        };
+        self.send(Action::DeleteTake { take_id })
     }
 
     /// Renames the take, and its MP3 once bounced. A blank name or an

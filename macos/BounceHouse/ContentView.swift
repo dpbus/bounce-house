@@ -60,7 +60,8 @@ struct SessionView: View {
                 if model.showingTakes {
                     TakesList(
                         takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment,
-                        seek: snapshot.review == nil ? nil : { model.seek(.sample(sample: $0)) }
+                        seek: snapshot.review == nil ? nil : { model.seek(.sample(sample: $0)) },
+                        mergePreview: model.mergePreview, merge: model.merge, delete: model.deleteTake
                     )
                     .background(Pro.inspector)
                     .paneEdge()
@@ -234,7 +235,19 @@ struct TakesList: View {
     /// Jumps to where a row starts, in samples, once there's a
     /// recording to jump around.
     let seek: ((UInt64) -> Void)?
+    let mergePreview: (UInt64, MergeSide) -> MergePreview?
+    let merge: (UInt64, MergeSide) -> Void
+    let delete: (String) -> Void
     @State private var naming: UInt64?
+    @State private var merging: Merging?
+    @State private var deleting: TakeRow?
+
+    /// A merge waiting on the question that says what it will do.
+    private struct Merging {
+        let segment: UInt64
+        let side: MergeSide
+        let preview: MergePreview
+    }
 
     private enum Row: Identifiable {
         case take(TakeRow)
@@ -274,6 +287,71 @@ struct TakesList: View {
                 empty
             }
         }
+        .confirmationDialog(mergeTitle, isPresented: isPresent($merging), presenting: merging) { merging in
+            Button("Merge", role: merging.preview.replaced == nil ? nil : .destructive) {
+                merge(merging.segment, merging.side)
+            }
+        } message: { merging in
+            Text(mergeMessage(merging.preview))
+        }
+        .confirmationDialog(
+            "Delete \u{201C}\(deleting?.name ?? "")\u{201D}?", isPresented: isPresent($deleting), presenting: deleting
+        ) { take in
+            Button("Delete", role: .destructive) { delete(take.id) }
+        } message: { _ in
+            Text("Its MP3 is deleted too. The markers stay, so the stretch can be named again.")
+        }
+    }
+
+    private var mergeTitle: String {
+        guard let preview = merging?.preview else { return "" }
+        if let kept = preview.kept {
+            return preview.replaced == nil ? "Extend \u{201C}\(kept)\u{201D}?" : "Merge into \u{201C}\(kept)\u{201D}?"
+        }
+        return "Remove the marker at \(clock(preview.markerSecs))?"
+    }
+
+    /// As the TUI words it: what keeps its name, what goes, and what
+    /// bounces again.
+    private func mergeMessage(_ preview: MergePreview) -> String {
+        let span = "\(clock(preview.startSecs)) – \(clock(preview.endSecs))"
+        switch (preview.kept, preview.replaced) {
+        case (let kept?, let replaced?):
+            return "\u{201C}\(kept)\u{201D} becomes \(span) and bounces again. \u{201C}\(replaced)\u{201D} and its MP3 are deleted."
+        case (let kept?, nil):
+            return "\u{201C}\(kept)\u{201D} becomes \(span) and bounces again."
+        default:
+            return "The two unnamed stretches become one."
+        }
+    }
+
+    private func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
+    }
+
+    @ViewBuilder
+    private func menu(for row: Row) -> some View {
+        switch row {
+        case .take: Button("Rename…") { naming = row.id }
+        case .unnamed: Button("Name…") { naming = row.id }
+        }
+        Divider()
+        mergeButton(row, .above, "Merge with Above")
+        mergeButton(row, .below, "Merge with Below")
+        if case .take(let take) = row {
+            Divider()
+            Button("Delete Take…") { deleting = take }
+        }
+    }
+
+    private func mergeButton(_ row: Row, _ side: MergeSide, _ title: String) -> some View {
+        let preview = mergePreview(row.id, side)
+        return Button(title) {
+            if let preview {
+                merging = Merging(segment: row.id, side: side, preview: preview)
+            }
+        }
+        .disabled(preview == nil)
     }
 
     /// Plain SwiftUI, as the rows are: `ContentUnavailableView` is drawn
@@ -307,9 +385,7 @@ struct TakesList: View {
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         .onTapGesture { seek?(row.id) }
-        .contextMenu {
-            Button("Name…") { naming = row.id }
-        }
+        .contextMenu { menu(for: row) }
     }
 
     private func editing(_ row: UInt64) -> Binding<Bool> {

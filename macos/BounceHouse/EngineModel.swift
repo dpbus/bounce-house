@@ -296,6 +296,18 @@ final class EngineModel {
         perform { try engine?.deleteMarker() }
     }
 
+    func mergePreview(_ segment: UInt64, _ side: MergeSide) -> MergePreview? {
+        engine?.mergePreview(segment: segment, side: side)
+    }
+
+    func merge(_ segment: UInt64, _ side: MergeSide) {
+        perform { try engine?.mergeSegments(segment: segment, side: side) }
+    }
+
+    func deleteTake(_ id: String) {
+        perform { try engine?.deleteTake(id: id) }
+    }
+
     func renameTake(_ id: String, to name: String) {
         perform { try engine?.renameTake(id: id, name: name) }
     }
