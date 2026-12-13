@@ -61,7 +61,9 @@ struct SessionView: View {
                     TakesList(
                         takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment,
                         seek: snapshot.review == nil ? nil : { model.seek(.sample(sample: $0)) },
-                        mergePreview: model.mergePreview, merge: model.merge, delete: model.deleteTake
+                        mergePreview: model.mergePreview, merge: model.merge, delete: model.deleteTake,
+                        bounceFile: model.bounceFile, revealBounce: model.revealBounce,
+                        bouncesFolder: model.bouncesFolder, revealBounces: model.revealBounces
                     )
                     .background(Pro.inspector)
                     .paneEdge()
@@ -238,6 +240,10 @@ struct TakesList: View {
     let mergePreview: (UInt64, MergeSide) -> MergePreview?
     let merge: (UInt64, MergeSide) -> Void
     let delete: (String) -> Void
+    let bounceFile: (String) -> URL?
+    let revealBounce: (String) -> Void
+    let bouncesFolder: URL?
+    let revealBounces: () -> Void
     @State private var naming: UInt64?
     @State private var merging: Merging?
     @State private var deleting: TakeRow?
@@ -287,6 +293,11 @@ struct TakesList: View {
                 empty
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if bouncesFolder != nil {
+                footer
+            }
+        }
         .confirmationDialog(mergeTitle, isPresented: isPresent($merging), presenting: merging) { merging in
             Button("Merge", role: merging.preview.replaced == nil ? nil : .destructive) {
                 merge(merging.segment, merging.side)
@@ -329,11 +340,33 @@ struct TakesList: View {
         Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
     }
 
+    /// Opens the session's bounces, as B does from anywhere.
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Color.black.opacity(0.4).frame(height: 1)
+            Button(action: revealBounces) {
+                Label("Show Bounces in Finder", systemImage: "folder")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .help("Show this session's bounces in Finder (B)")
+        }
+        .background(Pro.inspector)
+    }
+
     @ViewBuilder
     private func menu(for row: Row) -> some View {
         switch row {
-        case .take: Button("Rename…") { naming = row.id }
-        case .unnamed: Button("Name…") { naming = row.id }
+        case .take(let take):
+            Button("Rename…") { naming = row.id }
+            Button("Show in Finder") { revealBounce(take.id) }
+                .disabled(bounceFile(take.id) == nil)
+        case .unnamed:
+            Button("Name…") { naming = row.id }
         }
         Divider()
         mergeButton(row, .above, "Merge with Above")

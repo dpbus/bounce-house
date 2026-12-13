@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Observation
 
@@ -302,6 +303,26 @@ final class EngineModel {
 
     func merge(_ segment: UInt64, _ side: MergeSide) {
         perform { try engine?.mergeSegments(segment: segment, side: side) }
+    }
+
+    var bouncesFolder: URL? {
+        engine?.bouncesFolder().map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    func bounceFile(_ take: String) -> URL? {
+        engine?.bounceFile(id: take).map { URL(fileURLWithPath: $0) }
+    }
+
+    func revealBounces() {
+        if let folder = bouncesFolder {
+            NSWorkspace.shared.open(folder)
+        }
+    }
+
+    func revealBounce(_ take: String) {
+        if let file = bounceFile(take) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        }
     }
 
     func deleteTake(_ id: String) {
