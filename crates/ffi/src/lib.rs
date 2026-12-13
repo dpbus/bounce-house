@@ -298,6 +298,10 @@ pub enum Seek {
     End,
     PreviousMarker,
     NextMarker,
+    /// Back or forward from where it is, in seconds.
+    By {
+        secs: i64,
+    },
     Millis {
         millis: u64,
     },
@@ -542,6 +546,7 @@ impl AppEngine {
             Seek::End => CoreSeek::End,
             Seek::PreviousMarker => CoreSeek::PreviousMarker,
             Seek::NextMarker => CoreSeek::NextMarker,
+            Seek::By { secs } => CoreSeek::By(secs),
             Seek::Millis { millis } => CoreSeek::To(millis * rate / 1000),
             Seek::Sample { sample } => CoreSeek::To(sample),
         };

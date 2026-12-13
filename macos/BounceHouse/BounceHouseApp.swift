@@ -118,6 +118,18 @@ struct TransportCommands: View {
         Button("Go to Start") { model.seek(.start) }
             .keyboardShortcut(.return, modifiers: [])
             .disabled(!reviewing)
+        Button("Back 5 Seconds") { model.seek(.by(secs: -5)) }
+            .keyboardShortcut(.leftArrow, modifiers: [])
+            .disabled(!reviewing)
+        Button("Forward 5 Seconds") { model.seek(.by(secs: 5)) }
+            .keyboardShortcut(.rightArrow, modifiers: [])
+            .disabled(!reviewing)
+        Button("Back 30 Seconds") { model.seek(.by(secs: -30)) }
+            .keyboardShortcut(.leftArrow, modifiers: .shift)
+            .disabled(!reviewing)
+        Button("Forward 30 Seconds") { model.seek(.by(secs: 30)) }
+            .keyboardShortcut(.rightArrow, modifiers: .shift)
+            .disabled(!reviewing)
         Button("Previous Marker") { model.seek(.previousMarker) }
             .keyboardShortcut(.leftArrow, modifiers: .option)
             .disabled(!reviewing)
