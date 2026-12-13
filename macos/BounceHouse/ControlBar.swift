@@ -195,8 +195,6 @@ struct ControlDisplay: View {
             field(rateText, "KHZ").frame(width: 58)
             divider
             field("\(tracks.0)", tracks.1).frame(width: 58)
-            divider
-            field(mode.0, "MODE", ink: mode.1).frame(width: 74)
         }
         .frame(height: 48)
         .padding(.horizontal, 6)
@@ -206,11 +204,11 @@ struct ControlDisplay: View {
         .accessibilityLabel(accessibilityText)
     }
 
-    private func field(_ value: String, _ label: String, size: CGFloat = 15, ink: Color = displayInk) -> some View {
+    private func field(_ value: String, _ label: String) -> some View {
         VStack(spacing: 0) {
             Text(value)
-                .font(.system(size: size, weight: .medium, design: .monospaced))
-                .foregroundStyle(ink)
+                .font(.system(size: 15, weight: .medium, design: .monospaced))
+                .foregroundStyle(displayInk)
                 .lineLimit(1)
             Text(label)
                 .font(.system(size: 8, weight: .semibold))
@@ -251,12 +249,12 @@ struct ControlDisplay: View {
         Rectangle().fill(.white.opacity(0.08)).frame(width: 1, height: 28)
     }
 
-    private var mode: (String, Color) {
+    private var transportWord: String {
         switch snapshot.transport {
-        case .recording: ("REC", Color(red: 1, green: 0.3, blue: 0.25))
-        case .paused: ("PAUSE", .orange)
-        case .playing: ("PLAY", .green)
-        case .idle: (snapshot.review != nil ? "STOP" : "READY", displayInk)
+        case .recording: "recording"
+        case .paused: "paused"
+        case .playing: "playing"
+        case .idle: "stopped"
         }
     }
 
@@ -266,7 +264,7 @@ struct ControlDisplay: View {
     }
 
     private var accessibilityText: String {
-        "\(longClock((engine?.clockMillis() ?? 0) / 1000)), \(mode.0.lowercased()), \(tracks.0) \(tracks.1.lowercased())"
+        "\(longClock((engine?.clockMillis() ?? 0) / 1000)), \(transportWord), \(tracks.0) \(tracks.1.lowercased())"
     }
 }
 

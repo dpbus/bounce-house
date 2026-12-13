@@ -134,7 +134,7 @@ struct SessionView: View {
             .padding(.top, 26)
             .padding(.bottom, 13)
             .overlay(alignment: .top) {
-                Text(snapshot.session ?? "")
+                Text(windowTitle)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -146,6 +146,12 @@ struct SessionView: View {
         .overlay(alignment: .bottom) {
             Color.black.frame(height: 2)
         }
+    }
+
+    /// The session, and whether it's recording or being reviewed.
+    private var windowTitle: String {
+        guard let session = snapshot.session else { return "" }
+        return "\(session) - \(snapshot.review == nil ? "Recording" : "Reviewing")"
     }
 
     private var controls: some View {
