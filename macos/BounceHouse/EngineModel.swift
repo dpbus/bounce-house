@@ -14,6 +14,8 @@ final class EngineModel {
     /// one can stretch out.
     private(set) var findingInputs = false
     let zoom = LaneZoom()
+    /// The takes list beside the tracks, which L toggles as in the TUI.
+    var showingTakes = true
     /// The take or segment whose name is being asked for.
     var naming: NamingTarget?
     private(set) var snapshot: Snapshot?

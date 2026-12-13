@@ -26,10 +26,17 @@ struct SessionWindow: View {
     }
 }
 
+extension EngineModel {
+    func toggleTakes() {
+        withAnimation(.easeInOut(duration: 0.2)) { showingTakes.toggle() }
+    }
+}
+
+private let takesWidth: CGFloat = 260
+
 struct SessionView: View {
     let snapshot: Snapshot
     @Environment(EngineModel.self) private var model
-    @State private var showingTakes = true
 
     private var rolling: Bool {
         switch snapshot.transport {
@@ -38,23 +45,32 @@ struct SessionView: View {
         }
     }
 
+    /// The takes list sits in a column of our own rather than an
+    /// inspector, whose slide moves the tracks aside whole instead of
+    /// narrowing them, carrying the headers off the window's left edge.
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
             controlBar
-            tracks
-                .inspector(isPresented: $showingTakes) {
+            HStack(spacing: 0) {
+                tracks
+                if model.showingTakes {
                     TakesList(takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment)
-                        .inspectorColumnWidth(min: 220, ideal: 260, max: 360)
+                        .background(Pro.inspector)
+                        .frame(width: takesWidth)
+                        .overlay(alignment: .leading) { Color.black.opacity(0.7).frame(width: 1) }
+                        .transition(.move(edge: .trailing))
                 }
+            }
+            .clipped()
         }
         .navigationTitle(snapshot.session ?? "Bounce House")
         .navigationSubtitle(subtitle)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Takes", systemImage: "sidebar.right") { showingTakes.toggle() }
-                    .help(showingTakes ? "Hide takes" : "Show takes")
+                Button("Takes", systemImage: "sidebar.right") { model.toggleTakes() }
+                    .help(model.showingTakes ? "Hide takes (L)" : "Show takes (L)")
             }
         }
         .confirmationDialog(
@@ -196,34 +212,61 @@ struct TakesList: View {
     }
 
     var body: some View {
-        List(rows) { row in
-            Group {
-                switch row {
-                case .take(let take): takeRow(take)
-                case .unnamed(let segment): unnamedRow(segment)
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(rows) { row in
+                    rowView(row)
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { naming = row.id }
-            .contextMenu {
-                Button("Name…") { naming = row.id }
-            }
-            .popover(isPresented: Binding { naming == row.id } set: { if !$0 { naming = nil } }) {
-                switch row {
-                case .take(let take):
-                    TakeNamer(name: take.name) { rename(take.id, $0) }
-                case .unnamed(let segment):
-                    TakeNamer(name: segment.suggestedName) { name(segment.segment, $0) }
-                }
-            }
+            .padding(.vertical, 6)
         }
         .overlay {
             if rows.isEmpty {
-                ContentUnavailableView(
-                    "No Takes",
-                    systemImage: "flag",
-                    description: Text("While recording, press T where a take ends.")
-                )
+                empty
+            }
+        }
+    }
+
+    /// Plain SwiftUI, as the rows are: `ContentUnavailableView` is drawn
+    /// by AppKit too, and jumps into place ahead of the slide.
+    private var empty: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "flag")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
+            Text("No Takes")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            Text("While recording, press T where a take ends.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 20)
+    }
+
+    /// Drawn in SwiftUI rather than a `List`, whose AppKit table jumps
+    /// into place before the column slides in around it.
+    private func rowView(_ row: Row) -> some View {
+        Group {
+            switch row {
+            case .take(let take): takeRow(take)
+            case .unnamed(let segment): unnamedRow(segment)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { naming = row.id }
+        .contextMenu {
+            Button("Name…") { naming = row.id }
+        }
+        .popover(isPresented: Binding { naming == row.id } set: { if !$0 { naming = nil } }) {
+            switch row {
+            case .take(let take):
+                TakeNamer(name: take.name) { rename(take.id, $0) }
+            case .unnamed(let segment):
+                TakeNamer(name: segment.suggestedName) { name(segment.segment, $0) }
             }
         }
     }

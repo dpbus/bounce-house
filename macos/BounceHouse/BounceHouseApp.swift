@@ -133,13 +133,17 @@ struct TransportCommands: View {
     }
 }
 
-/// View › Zoom.
+/// The View menu's takes list, on the TUI's L, and zoom.
 struct ZoomCommands: View {
     let model: EngineModel
 
     private var inSession: Bool { model.snapshot?.session != nil }
 
     var body: some View {
+        Divider()
+        Button(model.showingTakes ? "Hide Takes" : "Show Takes") { model.toggleTakes() }
+            .keyboardShortcut("l", modifiers: [])
+            .disabled(!inSession)
         Divider()
         Button("Zoom In") { model.zoomLanes(in: true) }
             .keyboardShortcut(.rightArrow, modifiers: .command)
