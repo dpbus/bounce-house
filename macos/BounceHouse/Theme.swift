@@ -7,7 +7,6 @@ enum Pro {
     static let lane = Color(.sRGB, white: 20 / 255)
     static let grid = Color(.sRGB, white: 0.145)
     static let rowLine = Color(.sRGB, white: 0.165)
-    static let ruler = Color(.sRGB, white: 0.15)
     static let rulerInk = Color(.sRGB, white: 0.72)
     static let control = Color(.sRGB, white: 0.25)
     static let controlInk = Color(.sRGB, white: 0.78)

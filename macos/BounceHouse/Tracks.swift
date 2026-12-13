@@ -1,7 +1,9 @@
 import SwiftUI
 
 let headerWidth: CGFloat = 250
-let rulerHeight: CGFloat = 30
+let rulerHeight: CGFloat = 40
+/// The ruler's top band, for the time; the takes sit in the band under it.
+private let timeBand: CGFloat = 16
 private let columnWidth: CGFloat = 2
 private let meterWidth: CGFloat = 64
 /// Rows at least this tall put the meter on a line under the name.
@@ -54,7 +56,7 @@ struct TracksView: View {
             HStack(spacing: 0) {
                 rulerCorner
                     .frame(width: headerWidth, height: rulerHeight)
-                    .background(Pro.ruler)
+                    .background(Pro.header)
                 Rectangle().fill(separator).frame(width: 1)
                 TakeRuler(engine: engine, frames: frames, snapshot: snapshot, stretch: stretch, rename: rename)
                     .onTapGesture { seek(toX: $0.x) }
@@ -154,9 +156,14 @@ struct TracksView: View {
         return min(max((x - headerWidth - 1) / laneWidth, 0), 1)
     }
 
+    /// The + for new tracks, at the left over the headers.
     private var rulerCorner: some View {
         HStack {
-            Text("Takes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if let addChannels {
+                Button("Add Channels", systemImage: "plus", action: addChannels)
+                    .buttonStyle(HeaderKey())
+                    .help("Add channels (C)")
+            }
             Spacer()
             if let review = snapshot.review {
                 if review.waveformFailed {
@@ -166,12 +173,6 @@ struct TracksView: View {
                     Text("Reading waveforms \(percent)%")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
-            }
-            if let addChannels {
-                Button("Add Channels", systemImage: "plus", action: addChannels)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Add channels (C)")
             }
         }
         .padding(.horizontal, 10)
@@ -512,19 +513,13 @@ private struct TakeRuler: View {
         TimelineView(.animation) { frame in
             let playhead = snapshot.review != nil ? engine.clockMillis() : 0
             Canvas { [date = frame.date] context, size in
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Pro.ruler))
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Pro.lane))
                 let columns = columns(for: size.width)
                 guard let tracks = frames.frame(
                     from: engine, snapshot: snapshot, stretch: stretch, columns: columns, at: date
                 ) else { return }
                 let drawn = CGFloat(columns) * columnWidth
-                for mark in rulerMarks(tracks.span, width: drawn) {
-                    context.fill(Path(CGRect(x: mark.x, y: size.height - 7, width: 1, height: 7)), with: .color(.white.opacity(0.28)))
-                    context.draw(
-                        Text(mark.label).font(.system(size: 10).monospacedDigit()).foregroundStyle(Pro.rulerInk),
-                        at: CGPoint(x: mark.x + 3, y: size.height - 2), anchor: .bottomLeading
-                    )
-                }
+                drawTime(rulerMarks(tracks.span, width: drawn), width: size.width, on: &context)
                 takeBlocks.blocks = drawTakes(tracks.takes, in: size, on: &context)
                 if let x = playheadX(tracks.span, millis: playhead, width: drawn) {
                     var head = Path()
@@ -546,6 +541,26 @@ private struct TakeRuler: View {
         }
     }
 
+    /// The ruler: a tall tick at each time with its number beside
+    /// it, short ones between, and a line under the band.
+    private func drawTime(_ marks: [(x: CGFloat, label: String)], width: CGFloat, on context: inout GraphicsContext) {
+        context.fill(Path(CGRect(x: 0, y: timeBand, width: width, height: 1)), with: .color(Pro.rowLine))
+        if marks.count >= 2, case let step = abs(marks[1].x - marks[0].x) / 4, step >= 4 {
+            var x = marks[0].x.truncatingRemainder(dividingBy: step * 4)
+            while x < width {
+                context.fill(Path(CGRect(x: x, y: timeBand - 4, width: 1, height: 4)), with: .color(.white.opacity(0.2)))
+                x += step
+            }
+        }
+        for mark in marks {
+            context.fill(Path(CGRect(x: mark.x, y: 2, width: 1, height: timeBand - 2)), with: .color(.white.opacity(0.4)))
+            context.draw(
+                Text(mark.label).font(.system(size: 10).monospacedDigit()).foregroundStyle(Pro.rulerInk),
+                at: CGPoint(x: mark.x + 4, y: 2), anchor: .topLeading
+            )
+        }
+    }
+
     private func drawTakes(_ takes: [TakeSpan], in size: CGSize, on context: inout GraphicsContext) -> [DrawnTakes.Block] {
         takes.map { take in
             DrawnTakes.Block(id: take.id, name: take.name, rect: drawTake(take, in: size, on: &context))
@@ -555,7 +570,7 @@ private struct TakeRuler: View {
     private func drawTake(_ take: TakeSpan, in size: CGSize, on context: inout GraphicsContext) -> CGRect {
         let start = CGFloat(take.startColumn) * columnWidth
         let end = CGFloat(take.endColumn + 1) * columnWidth
-        let block = CGRect(x: start, y: 3, width: max(end - start, 2), height: size.height - 13)
+        let block = CGRect(x: start, y: timeBand + 2, width: max(end - start, 2), height: size.height - timeBand - 5)
         let color = takeColor(take.color)
         context.fill(Path(roundedRect: block, cornerRadius: 3), with: .color(color.opacity(0.85)))
         var label = context
@@ -629,5 +644,33 @@ private struct RowResizer: View {
                 let step: CGFloat = direction == .increment ? 12 : -12
                 zoom.resize(channel.index, to: zoom.height(of: channel.index) + step)
             }
+    }
+}
+
+/// A small square key over the track headers.
+private struct HeaderKey: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Key(configuration: configuration)
+    }
+
+    private struct Key: View {
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .labelStyle(.iconOnly)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Pro.controlInk)
+                .frame(width: 28, height: 24)
+                .background(RoundedRectangle(cornerRadius: 5).fill(fill))
+                .contentShape(RoundedRectangle(cornerRadius: 5))
+                .onHover { hovering = $0 }
+        }
+
+        private var fill: Color {
+            if configuration.isPressed { return .white.opacity(0.3) }
+            return hovering ? .white.opacity(0.22) : Pro.control
+        }
     }
 }
