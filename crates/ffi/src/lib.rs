@@ -414,9 +414,9 @@ impl AppEngine {
         self.send(Action::DeleteMarker)
     }
 
-    /// Drops a marker where recording is and makes the segment it
-    /// closes a take, named "Take 3" and so on until renamed, which
-    /// starts its bounce.
+    /// Drops a marker where recording is, or at the playhead in review,
+    /// and makes the segment it closes a take, named "Take 3" and so on
+    /// until renamed, which starts its bounce.
     pub fn mark_take(&self) -> Result<(), EngineError> {
         let mut app = self.engine.lock();
         dispatch(Action::DropMarker, &mut app)?;
@@ -424,12 +424,18 @@ impl AppEngine {
             return Ok(());
         };
         let timeline = session.timeline();
-        let Some(segment) = timeline.last_segment().and_then(|i| timeline.segment_id(i)) else {
+        let Some(segment) = marked_segment(&app).and_then(|i| timeline.segment_id(i)) else {
             return Ok(());
         };
         let name = placeholder_name(timeline.takes().iter().map(|t| t.name.as_str()));
         dispatch(Action::CreateTake { segment, name }, &mut app)?;
         Ok(())
+    }
+
+    /// The segment `mark_take` just closed, to ask for its name.
+    pub fn marked_target(&self) -> Option<NamingTarget> {
+        let app = self.engine.lock();
+        naming(app.session()?.timeline(), marked_segment(&app)?)
     }
 
     /// The segment you're on: under the playhead in review, or the last
@@ -441,16 +447,7 @@ impl AppEngine {
             Some(player) => timeline.segment_at(player.playhead()),
             None => timeline.last_segment(),
         }?;
-        let (start, _) = timeline.segments().nth(index)?;
-        let take = timeline.takes().iter().find(|t| t.start_sample == start);
-        Some(NamingTarget {
-            segment: start,
-            take_id: take.map(|t| t.id.to_string()),
-            name: take.map_or_else(
-                || placeholder_name(timeline.takes().iter().map(|t| t.name.as_str())),
-                |t| t.name.clone(),
-            ),
-        })
+        naming(timeline, index)
     }
 
     /// Makes the segment starting at `segment` a take, which starts its
@@ -680,6 +677,36 @@ impl AppEngine {
         dispatch(action, &mut self.engine.lock())?;
         Ok(())
     }
+}
+
+/// The segment a marker just closed: the last one while recording, or
+/// in review the one ending on the marker at or behind the playhead,
+/// as the TUI's T has it.
+fn marked_segment(app: &App) -> Option<usize> {
+    let timeline = app.session()?.timeline();
+    let Some(player) = app.player() else {
+        return timeline.last_segment();
+    };
+    let marker = timeline
+        .markers()
+        .iter()
+        .map(|m| m.sample)
+        .filter(|&m| m <= player.playhead())
+        .max()?;
+    timeline.segment_ending_at(marker)
+}
+
+fn naming(timeline: &Timeline, index: usize) -> Option<NamingTarget> {
+    let (start, _) = timeline.segments().nth(index)?;
+    let take = timeline.takes().iter().find(|t| t.start_sample == start);
+    Some(NamingTarget {
+        segment: start,
+        take_id: take.map(|t| t.id.to_string()),
+        name: take.map_or_else(
+            || placeholder_name(timeline.takes().iter().map(|t| t.name.as_str())),
+            |t| t.name.clone(),
+        ),
+    })
 }
 
 fn unnamed(timeline: &Timeline) -> Vec<UnnamedSegment> {

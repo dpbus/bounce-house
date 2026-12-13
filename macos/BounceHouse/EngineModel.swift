@@ -185,10 +185,8 @@ final class EngineModel {
 
     /// Marks a take with a stand-in name and asks for a real one.
     func markTake() {
-        guard perform({ try engine?.markTake() }),
-              let take = snapshot?.takes.max(by: { $0.endSecs < $1.endSecs })
-        else { return }
-        naming = NamingTarget(segment: 0, takeId: take.id, name: take.name)
+        guard perform({ try engine?.markTake() }) else { return }
+        naming = engine?.markedTarget()
     }
 
     /// Asks for a name for the segment you're on, as the TUI's N does.

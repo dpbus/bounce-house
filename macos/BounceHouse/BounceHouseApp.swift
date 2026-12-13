@@ -118,7 +118,7 @@ struct TransportCommands: View {
         Divider()
         Button("Mark Take") { model.markTake() }
             .keyboardShortcut("t", modifiers: [])
-            .disabled(transport != .recording)
+            .disabled(transport != .recording && !reviewing)
         Button("Name Take…") { model.nameSegmentHere() }
             .keyboardShortcut("n", modifiers: [])
             .disabled(!hasSegments)
