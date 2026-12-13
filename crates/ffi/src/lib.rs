@@ -296,7 +296,13 @@ pub enum Seek {
     End,
     PreviousMarker,
     NextMarker,
-    Millis { millis: u64 },
+    Millis {
+        millis: u64,
+    },
+    /// To a sample of the recording, such as where a take starts.
+    Sample {
+        sample: u64,
+    },
 }
 
 /// The state that changes now and then, for views to observe. Levels
@@ -471,6 +477,7 @@ impl AppEngine {
             Seek::PreviousMarker => CoreSeek::PreviousMarker,
             Seek::NextMarker => CoreSeek::NextMarker,
             Seek::Millis { millis } => CoreSeek::To(millis * rate / 1000),
+            Seek::Sample { sample } => CoreSeek::To(sample),
         };
         dispatch(Action::Seek(seek), &mut app)?;
         Ok(())

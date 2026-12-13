@@ -58,12 +58,15 @@ struct SessionView: View {
             HStack(spacing: 0) {
                 tracks
                 if model.showingTakes {
-                    TakesList(takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment)
-                        .background(Pro.inspector)
-                        .paneEdge()
-                        .frame(width: takesWidth)
-                        .overlay(alignment: .leading) { Color.black.opacity(0.7).frame(width: 1) }
-                        .transition(.move(edge: .trailing))
+                    TakesList(
+                        takes: snapshot.takes, unnamed: snapshot.unnamed, rename: model.renameTake, name: model.nameSegment,
+                        seek: snapshot.review == nil ? nil : { model.seek(.sample(sample: $0)) }
+                    )
+                    .background(Pro.inspector)
+                    .paneEdge()
+                    .frame(width: takesWidth)
+                    .overlay(alignment: .leading) { Color.black.opacity(0.7).frame(width: 1) }
+                    .transition(.move(edge: .trailing))
                 }
             }
             .clipped()
@@ -97,8 +100,7 @@ struct SessionView: View {
                     remove: model.toggleArmed,
                     setLabel: model.setLabel,
                     setWindow: model.setWaveformWindow,
-                    seek: { model.seek(.millis(millis: $0)) },
-                    rename: model.renameTake,
+                    seek: model.seek,
                     zoom: model.zoom
                 )
                 .overlay {
@@ -229,6 +231,9 @@ struct TakesList: View {
     let unnamed: [UnnamedSegment]
     let rename: (String, String) -> Void
     let name: (UInt64, String) -> Void
+    /// Jumps to where a row starts, in samples, once there's a
+    /// recording to jump around.
+    let seek: ((UInt64) -> Void)?
     @State private var naming: UInt64?
 
     private enum Row: Identifiable {
@@ -301,25 +306,25 @@ struct TakesList: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) { naming = row.id }
+        .onTapGesture { seek?(row.id) }
         .contextMenu {
             Button("Name…") { naming = row.id }
         }
-        .popover(isPresented: Binding { naming == row.id } set: { if !$0 { naming = nil } }) {
-            switch row {
-            case .take(let take):
-                TakeNamer(name: take.name) { rename(take.id, $0) }
-            case .unnamed(let segment):
-                TakeNamer(name: segment.suggestedName) { name(segment.segment, $0) }
-            }
-        }
+    }
+
+    private func editing(_ row: UInt64) -> Binding<Bool> {
+        Binding { naming == row } set: { naming = $0 ? row : nil }
     }
 
     private func takeRow(_ take: TakeRow) -> some View {
         HStack {
             RoundedRectangle(cornerRadius: 2).fill(takeColor(take.color)).frame(width: 4, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(take.name)
+                RowName(shown: take.name, offered: take.name, editing: editing(take.segment)) {
+                    rename(take.id, $0)
+                } tapped: {
+                    seek?(take.segment)
+                }
                 times(take.startSecs, take.endSecs)
             }
             Spacer()
@@ -331,7 +336,12 @@ struct TakesList: View {
         HStack {
             RoundedRectangle(cornerRadius: 2).strokeBorder(.secondary, lineWidth: 1).frame(width: 4, height: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Unnamed").foregroundStyle(.secondary)
+                RowName(shown: "Unnamed", offered: segment.suggestedName, editing: editing(segment.segment)) {
+                    name(segment.segment, $0)
+                } tapped: {
+                    seek?(segment.segment)
+                }
+                .foregroundStyle(.secondary)
                 times(segment.startSecs, segment.endSecs)
             }
             Spacer()
@@ -342,6 +352,94 @@ struct TakesList: View {
         Text("\(clock(start)) – \(clock(end))")
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
+    }
+}
+
+/// A row's name, which a double-click on it turns into a field to
+/// rename in place. Return keeps what's typed; Escape, or clicking
+/// anywhere else, keeps nothing. The field floats over the name, so
+/// the row keeps its height. A single click waits to be sure it isn't
+/// the first of two.
+private struct RowName: View {
+    let shown: String
+    let offered: String
+    @Binding var editing: Bool
+    let commit: (String) -> Void
+    let tapped: () -> Void
+    @State private var typed = ""
+    @State private var clicks = ClicksElsewhere()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Text(shown)
+            .opacity(editing ? 0 : 1)
+            .frame(maxWidth: editing ? .infinity : nil, alignment: .leading)
+            .onTapGesture(count: 2) { editing = true }
+            .onTapGesture(perform: tapped)
+            .overlay {
+                if editing {
+                    field
+                }
+            }
+    }
+
+    private var field: some View {
+        TextField("Take name", text: $typed)
+            .textFieldStyle(.roundedBorder)
+            .padding(.leading, -6)
+            .padding(.trailing, -4)
+            .focused($focused)
+            .onAppear {
+                typed = offered
+                clicks.watch { editing = false }
+            }
+            .onDisappear { clicks.stop() }
+            .task { focused = true }
+            .onSubmit {
+                editing = false
+                commit(typed)
+            }
+            .onExitCommand { editing = false }
+            .onChange(of: focused) {
+                if !focused { editing = false }
+            }
+    }
+}
+
+/// Calls back on any click in the window that doesn't land in a text
+/// field, which is to say anywhere but the one being typed in.
+@MainActor
+private final class ClicksElsewhere {
+    private var monitor: Any?
+
+    func watch(_ clicked: @escaping @MainActor () -> Void) {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            MainActor.assumeIsolated {
+                if !Self.inTextField(event) {
+                    clicked()
+                }
+            }
+            return event
+        }
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+    }
+
+    private static func inTextField(_ event: NSEvent) -> Bool {
+        var view = event.window?.contentView?.hitTest(event.locationInWindow)
+        while let current = view {
+            if current is NSTextField || current is NSTextView {
+                return true
+            }
+            view = current.superview
+        }
+        return false
     }
 }
 
