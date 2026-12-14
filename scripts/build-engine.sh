@@ -22,9 +22,15 @@ profile=$(echo "${1:-debug}" | tr '[:upper:]' '[:lower:]')
 export MACOSX_DEPLOYMENT_TARGET=26.0
 export CARGO_TARGET_DIR=target/engine
 flags=()
-[ "$profile" = release ] && flags=(--release)
+rustflags=${RUSTFLAGS:-}
+# A release is handed out, so the paths Rust keeps for error messages
+# name the project and home folders generically rather than this Mac's.
+if [ "$profile" = release ]; then
+  flags=(--release)
+  rustflags="$rustflags --remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=."
+fi
 
-cargo build -p bounce-ffi ${flags[@]+"${flags[@]}"}
+RUSTFLAGS="$rustflags" cargo build -p bounce-ffi ${flags[@]+"${flags[@]}"}
 
 out=target/swift
 fresh=$(mktemp -d)
