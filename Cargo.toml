@@ -6,3 +6,8 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+# Proc macros stripped of debug info come out as dylibs that newer macOS
+# refuses to load, which breaks every release build.
+[profile.release.build-override]
+strip = false
