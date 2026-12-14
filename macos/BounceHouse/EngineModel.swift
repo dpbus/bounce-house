@@ -33,6 +33,7 @@ final class EngineModel {
     /// updated or put off.
     private(set) var templateOffer: String?
     var savingTemplate = false
+    var renamingSession = false
     var message: String?
     var confirmingStop = false
 
@@ -237,6 +238,20 @@ final class EngineModel {
     }
 
     /// In review: moves the track's recording to the Trash.
+    var canRenameSession: Bool {
+        snapshot?.session != nil && !isRolling
+    }
+
+    func renameSession(_ name: String) {
+        perform { try engine?.renameSession(name: name) }
+    }
+
+    /// Renames a session in the recent list.
+    func renameSavedSession(_ path: String, _ name: String) {
+        perform { try engine?.renameSavedSession(path: path, name: name) }
+        refreshRecentSessions()
+    }
+
     func deleteTrack(_ channel: UInt16) {
         perform { try engine?.removeTrack(channel: channel) }
     }

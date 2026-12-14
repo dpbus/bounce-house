@@ -30,6 +30,22 @@ pub fn filename_safe(s: &str) -> String {
         .collect()
 }
 
+/// `name` as a folder or file name: kept as typed, spaces and all,
+/// except for the characters a path can't hold and a leading dot,
+/// which would hide it.
+pub fn folder_safe(name: &str) -> String {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    safe.trim_start_matches('.').to_string()
+}
+
 /// Expands a leading `~/` to the user's home directory; returns the
 /// path verbatim otherwise.
 pub fn expand_home_dir(s: &str) -> PathBuf {
@@ -132,7 +148,7 @@ pub fn unique_mp3_path(dir: &Path, name: &str, own: Option<&Path>) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn is_same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn is_same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (a.metadata(), b.metadata()) {
         (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
@@ -141,7 +157,7 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn is_same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn is_same_file(a: &Path, b: &Path) -> bool {
     a == b
 }
 
@@ -149,6 +165,16 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn folder_names_keep_what_was_typed_but_separators() {
+        assert_eq!(
+            folder_safe("  Friday night: take 2 "),
+            "Friday night- take 2"
+        );
+        assert_eq!(folder_safe("AC/DC covers"), "AC-DC covers");
+        assert_eq!(folder_safe(".hidden"), "hidden");
+    }
 
     fn folders(names: &[&str]) -> tempfile::TempDir {
         let dir = tempdir().unwrap();

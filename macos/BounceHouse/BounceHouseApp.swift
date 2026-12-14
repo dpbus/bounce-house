@@ -38,6 +38,8 @@ struct BounceHouseApp: App {
                 OpenSessionCommand(model: delegate.model)
             }
             CommandGroup(replacing: .saveItem) {
+                Button("Rename…") { delegate.model.renamingSession = true }
+                    .disabled(!delegate.model.canRenameSession)
                 Button("Save as Template…") { delegate.model.savingTemplate = true }
                     .disabled(!delegate.model.canChooseChannels)
                 Divider()

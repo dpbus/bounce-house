@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -133,6 +134,54 @@ impl Session {
     pub fn started_from(mut self, template: Option<&str>) -> Self {
         self.template = template.map(String::from);
         self
+    }
+
+    /// Gives the session a new name, moving its folder and file to
+    /// match, and its bounces folder too while that's named after it.
+    /// A name another session already has gets " 2", " 3" and so on.
+    pub fn rename(&mut self, name: &str) -> io::Result<()> {
+        let name = name.trim();
+        if name == self.name || paths::folder_safe(name).is_empty() {
+            return Ok(());
+        }
+        let bounces_too =
+            self.files.bounces().file_name() == Some(OsStr::new(&paths::folder_safe(&self.name)));
+        let name = self.free_name(name, bounces_too);
+        let mut to = self.files.renamed(&name, bounces_too);
+        if self.dir().exists() {
+            fs::rename(self.dir(), to.dir())?;
+            if let Some(file) = self.files.session_file().file_name() {
+                let file = to.dir().join(file);
+                if file.exists() && fs::rename(&file, to.session_file()).is_err() {
+                    to = to.saved_as(file);
+                }
+            }
+        }
+        let from = self.files.bounces();
+        if bounces_too && from.exists() && fs::rename(from, to.bounces()).is_err() {
+            to = to.bouncing_to(from.to_path_buf());
+        }
+        self.timeline.move_bounces(from, to.bounces());
+        self.created_at = self.created_at.or_else(|| created_from_name(&self.name));
+        self.bounces = Some(to.bounces().to_path_buf());
+        self.name = name;
+        self.files = to;
+        self.persist();
+        Ok(())
+    }
+
+    /// `name`, or the first of "name 2", "name 3" and on whose folders
+    /// no other session has.
+    fn free_name(&self, name: &str, bounces_too: bool) -> String {
+        let free = |path: &Path, own: &Path| !path.exists() || paths::is_same_file(path, own);
+        std::iter::once(name.to_string())
+            .chain((2..).map(|n| format!("{name} {n}")))
+            .find(|name| {
+                let to = self.files.renamed(name, bounces_too);
+                free(to.dir(), self.dir())
+                    && (!bounces_too || free(to.bounces(), self.files.bounces()))
+            })
+            .expect("some number is free")
     }
 
     /// Records a template loaded or saved after the session started.
@@ -918,6 +967,102 @@ mod tests {
             .expect("take");
         session.stop_recording(96_000);
         session
+    }
+
+    /// A saved session whose take "Verse" bounced into its bounces
+    /// folder.
+    fn bounced_session_in(dir: &std::path::Path) -> Session {
+        let mut session = saved_session_in(dir);
+        let take_id = session.timeline().takes()[0].id;
+        let part = session.files().bounces().join("Verse.part");
+        std::fs::create_dir_all(session.files().bounces()).unwrap();
+        std::fs::write(&part, "mp3").unwrap();
+        session.apply_bounce_event(take_id, BounceEvent::Started);
+        session.apply_bounce_event(take_id, BounceEvent::Done { path: part });
+        session
+    }
+
+    #[test]
+    fn a_renamed_session_moves_its_folder_file_and_bounces() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = bounced_session_in(dir.path());
+        let started = session.created_at();
+
+        session.rename("  Friday: the good one ").unwrap();
+
+        let folder = settings.sessions_dir.join("Friday- the good one");
+        let bounce = settings.bounces_dir.join("Friday- the good one/Verse.mp3");
+        assert!(folder.join("Friday- the good one.bhsession").is_file());
+        assert!(bounce.is_file());
+        let loaded = Session::load(&folder, &settings).expect("load");
+        assert_eq!(loaded.name, "Friday: the good one");
+        assert_eq!(loaded.created_at(), started);
+        assert_eq!(loaded.tracks().len(), 1);
+        assert_eq!(
+            loaded.timeline().takes()[0].bounce_path.as_deref(),
+            Some(bounce.as_path())
+        );
+        assert_eq!(
+            std::fs::read_dir(&settings.sessions_dir).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_name_another_session_has_gets_a_number() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        std::fs::create_dir_all(settings.sessions_dir.join("Practice")).unwrap();
+        std::fs::create_dir_all(settings.bounces_dir.join("Practice 2")).unwrap();
+        let mut session = saved_session_in(dir.path());
+
+        session.rename("Practice").unwrap();
+
+        assert_eq!(session.name, "Practice 3");
+        assert_eq!(session.dir(), settings.sessions_dir.join("Practice 3"));
+    }
+
+    #[test]
+    fn a_session_named_before_recording_records_into_that_folder() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = Session::new(SampleRate(48_000), &settings);
+
+        session.rename("Rehearsal").unwrap();
+        assert!(!settings.sessions_dir.exists());
+        session
+            .start_recording(&[Channel::fixture(0, Some("Kick"), true)])
+            .expect("armed");
+
+        assert!(
+            settings
+                .sessions_dir
+                .join("Rehearsal/Rehearsal.bhsession")
+                .is_file()
+        );
+        assert_eq!(
+            session.files().bounces(),
+            settings.bounces_dir.join("Rehearsal")
+        );
+    }
+
+    #[test]
+    fn bounces_kept_somewhere_else_stay_put() {
+        let dir = tempdir().unwrap();
+        let settings = settings_in(dir.path());
+        let mut session = bounced_session_in(dir.path());
+        let elsewhere = dir.path().join("mixes");
+        std::fs::rename(session.files().bounces(), &elsewhere).unwrap();
+        session.files = session.files.clone().bouncing_to(elsewhere.clone());
+        session
+            .timeline
+            .move_bounces(&settings.bounces_dir.join(&session.name), &elsewhere);
+
+        session.rename("Gig").unwrap();
+
+        assert_eq!(session.files().bounces(), elsewhere);
+        assert!(elsewhere.join("Verse.mp3").is_file());
     }
 
     #[test]

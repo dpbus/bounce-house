@@ -56,6 +56,12 @@ pub enum Action {
     ToggleArmed(u16),
     /// Deletes a recorded track in review, by its input's index.
     RemoveTrack(u16),
+    RenameSession(String),
+    /// Renames the session saved in the folder, open or not.
+    RenameSavedSession {
+        dir: PathBuf,
+        name: String,
+    },
     /// Bounces a take again in review, from the tracks as they are now.
     RebounceTake {
         take_id: Uuid,
@@ -96,6 +102,8 @@ pub fn dispatch(action: Action, app: &mut App) -> Result<(), AppError> {
         } => app.set_folders(&sessions, &bounces, &templates)?,
         Action::ToggleArmed(channel) => app.toggle_armed(channel),
         Action::RemoveTrack(index) => app.remove_track(index)?,
+        Action::RenameSession(name) => app.rename_session(&name)?,
+        Action::RenameSavedSession { dir, name } => app.rename_saved_session(&dir, &name)?,
         Action::RebounceTake { take_id } => app.rebounce(Some(take_id))?,
         Action::RebounceAll => app.rebounce(None)?,
         Action::SetLabel(channel, label) => app.set_label(channel, label),

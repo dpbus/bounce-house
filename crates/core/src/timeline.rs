@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -391,6 +391,19 @@ impl Timeline {
             true
         } else {
             false
+        }
+    }
+
+    /// Points takes bounced into `from` at the same files in `to`, the
+    /// folder moved there.
+    pub fn move_bounces(&mut self, from: &Path, to: &Path) {
+        for take in &mut self.takes {
+            if let Some(path) = &mut take.bounce_path
+                && path.parent() == Some(from)
+                && let Some(file) = path.file_name()
+            {
+                *path = to.join(file);
+            }
         }
     }
 

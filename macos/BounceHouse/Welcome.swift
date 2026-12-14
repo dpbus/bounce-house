@@ -12,7 +12,7 @@ struct WelcomeView: View {
         HStack(spacing: 0) {
             newSession
             if model.startupError == nil {
-                RecentSessions(sessions: model.recentSessions, open: open)
+                RecentSessions(sessions: model.recentSessions, open: open, rename: model.renameSavedSession)
                     .frame(width: 300)
                     .overlay(alignment: .leading) { Divider().ignoresSafeArea() }
             }
@@ -172,6 +172,15 @@ struct WelcomeView: View {
     }
 }
 
+/// How the engine names a session for when it started, until it's
+/// renamed.
+private let startedName: DateFormatter = {
+    let format = DateFormatter()
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.dateFormat = "yyyy-MM-dd-HHmmss"
+    return format
+}()
+
 /// The last session changed the inputs its template adds or their
 /// names; saving them back is offered once, as the TUI does.
 private struct TemplateOffer: View {
@@ -203,7 +212,10 @@ private struct TemplateOffer: View {
 struct RecentSessions: View {
     let sessions: [PastSession]
     let open: (PastSession) -> Void
+    let rename: (_ path: String, _ name: String) -> Void
     @State private var selection: String?
+    @State private var renaming: PastSession?
+    @State private var newName = ""
 
     var body: some View {
         List(sessions, id: \.path, selection: $selection) { session in
@@ -218,11 +230,22 @@ struct RecentSessions: View {
         .contextMenu(forSelectionType: String.self) { paths in
             if let session = session(paths.first) {
                 Button("Open") { open(session) }
+                Button("Rename…") {
+                    newName = session.name
+                    renaming = session
+                }
             }
         } primaryAction: { paths in
             if let session = session(paths.first) {
                 open(session)
             }
+        }
+        .alert("Rename Session", isPresented: Binding(present: $renaming)) {
+            TextField("Session name", text: $newName)
+            Button("Rename") {
+                if let session = renaming { rename(session.path, newName) }
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .scrollContentBackground(.hidden)
         .background(.black.opacity(0.12))
@@ -242,16 +265,27 @@ struct RecentSessions: View {
         sessions.first { $0.path == path }
     }
 
+    /// A session still named for when it started reads as that time;
+    /// one renamed, by its name, with the day it was recorded below.
     private func title(_ session: PastSession) -> String {
-        guard let started = session.started else { return session.name }
-        return Date(timeIntervalSince1970: TimeInterval(started))
-            .formatted(date: .abbreviated, time: .shortened)
+        guard let started = started(session), isUnnamed(session) else { return session.name }
+        return started.formatted(date: .abbreviated, time: .shortened)
     }
 
     private func details(_ session: PastSession) -> String {
         let takes = session.takes == 1 ? "1 take" : "\(session.takes) takes"
         let tracks = session.tracks == 1 ? "1 track" : "\(session.tracks) tracks"
-        return "\(clock(session.lengthSecs)) · \(takes) · \(tracks)"
+        let facts = "\(clock(session.lengthSecs)) · \(takes) · \(tracks)"
+        guard let started = started(session), !isUnnamed(session) else { return facts }
+        return "\(started.formatted(date: .abbreviated, time: .omitted)) · \(facts)"
+    }
+
+    private func started(_ session: PastSession) -> Date? {
+        session.started.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    private func isUnnamed(_ session: PastSession) -> Bool {
+        startedName.date(from: session.name) != nil
     }
 }
 

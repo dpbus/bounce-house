@@ -580,6 +580,21 @@ impl AppEngine {
         self.send(Action::RemoveTrack(channel))
     }
 
+    /// Renames the open session, moving its folder, file and bounces
+    /// to match. A name already taken gets a number.
+    pub fn rename_session(&self, name: String) -> Result<(), EngineError> {
+        self.send(Action::RenameSession(name))
+    }
+
+    /// Renames the session saved at `path`, as the recent list has it,
+    /// whether it's open or not.
+    pub fn rename_saved_session(&self, path: String, name: String) -> Result<(), EngineError> {
+        self.send(Action::RenameSavedSession {
+            dir: path.into(),
+            name,
+        })
+    }
+
     pub fn start_recording(&self) -> Result<(), EngineError> {
         self.send(Action::StartRecording)
     }

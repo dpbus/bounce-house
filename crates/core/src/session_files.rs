@@ -29,9 +29,26 @@ impl SessionFiles {
     /// as `<name>.bhsession`.
     pub fn new(dir: PathBuf, name: &str, settings: &Settings) -> Self {
         SessionFiles {
-            file: dir.join(format!("{name}.{SESSION_EXTENSION}")),
+            file: dir.join(file_for(name)),
             dir,
-            bounces: settings.bounces_dir.join(name),
+            bounces: settings.bounces_dir.join(paths::folder_safe(name)),
+        }
+    }
+
+    /// The same files, for the session renamed `name`: its folder,
+    /// file, and its bounces folder if named after it, as `rename`
+    /// moved them.
+    pub fn renamed(&self, name: &str, bounces_too: bool) -> Self {
+        let folder = paths::folder_safe(name);
+        let dir = self.dir.with_file_name(&folder);
+        SessionFiles {
+            file: dir.join(file_for(name)),
+            dir,
+            bounces: if bounces_too {
+                self.bounces.with_file_name(&folder)
+            } else {
+                self.bounces.clone()
+            },
         }
     }
 
@@ -82,6 +99,10 @@ impl SessionFiles {
     pub fn track_file(channel: &Channel) -> PathBuf {
         Path::new(TRACKS_DIR).join(track_filename(channel))
     }
+}
+
+fn file_for(name: &str) -> String {
+    format!("{}.{SESSION_EXTENSION}", paths::folder_safe(name))
 }
 
 /// The file the session in `dir` was saved in: its `.bhsession`, or

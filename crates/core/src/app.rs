@@ -504,6 +504,37 @@ impl App {
         Ok(())
     }
 
+    /// Renames the open session, moving its files to match. Playing
+    /// stops, and carries on from the playhead.
+    pub(crate) fn rename_session(&mut self, name: &str) -> Result<(), AppError> {
+        self.check(Kind::RenameSession)?;
+        let deck = deck_mut(&mut self.stage)?;
+        if let Some(player) = deck.mode.player_mut() {
+            player.stop();
+        }
+        deck.session.rename(name)?;
+        if let Some(player) = deck.mode.player_mut() {
+            let mut reopened = Player::open(&deck.session, player.past_session);
+            reopened.seek(&deck.session, player.playhead())?;
+            *player = reopened;
+        }
+        Ok(())
+    }
+
+    /// Renames the session saved in `dir`, which needn't be open. One
+    /// still bouncing waits until it's done.
+    pub(crate) fn rename_saved_session(&mut self, dir: &Path, name: &str) -> Result<(), AppError> {
+        if self.session().is_some_and(|s| s.dir() == dir) {
+            return self.rename_session(name);
+        }
+        if self.bouncer.is_busy(dir) {
+            return Err(Unavailable::Bouncing.into());
+        }
+        let mut session =
+            Session::load(dir, &self.settings).map_err(AppError::SessionUnreadable)?;
+        Ok(session.rename(name)?)
+    }
+
     /// Bounces takes again from the tracks as they are now, in review:
     /// every take, or just `only`. Takes still bouncing carry on.
     pub(crate) fn rebounce(&mut self, only: Option<Uuid>) -> Result<(), AppError> {
@@ -752,6 +783,44 @@ mod tests {
             dispatch(Action::RemoveTrack(3), &mut app),
             Err(AppError::Unavailable(Unavailable::LastTrack))
         ));
+    }
+
+    #[test]
+    fn a_session_renamed_in_review_stays_open_from_its_new_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = reviewing_two_tracks(dir.path());
+
+        dispatch(Action::RenameSession("Rehearsal".into()), &mut app).unwrap();
+
+        let session = app.session().unwrap();
+        assert_eq!(session.name, "Rehearsal");
+        assert_eq!(session.dir(), dir.path().join("sessions/Rehearsal"));
+        assert!(app.player().is_some());
+        let listed = crate::session::list(&app.settings).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Rehearsal");
+    }
+
+    #[test]
+    fn a_saved_session_is_renamed_from_the_list_without_opening_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = reviewing_two_tracks(dir.path());
+        let saved = app.session().unwrap().dir().to_path_buf();
+        dispatch(Action::GoHome, &mut app).unwrap();
+
+        dispatch(
+            Action::RenameSavedSession {
+                dir: saved,
+                name: "Gig".into(),
+            },
+            &mut app,
+        )
+        .unwrap();
+
+        assert!(app.session().is_none());
+        let listed = crate::session::list(&app.settings).unwrap();
+        assert_eq!(listed[0].name, "Gig");
+        assert_eq!(listed[0].dir(), dir.path().join("sessions/Gig"));
     }
 
     #[test]

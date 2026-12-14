@@ -25,6 +25,7 @@ pub enum Kind {
     Settings,
     RemoveTrack,
     Rebounce,
+    RenameSession,
 }
 
 /// Why a `Kind` can't happen right now.
@@ -162,6 +163,8 @@ pub fn check(kind: Kind, facts: Facts) -> Result<(), Unavailable> {
         Kind::RemoveTrack if facts.tracks < 2 => Some(LastTrack),
         Kind::Rebounce if rolling => Some(NotWhileRecording),
         Kind::Rebounce if !facts.recorded => Some(NothingRecorded),
+        Kind::RenameSession if rolling => Some(NotWhileRecording),
+        Kind::RenameSession if facts.bouncing => Some(Bouncing),
         _ => None,
     };
     refusal.map_or(Ok(()), Err)
@@ -232,6 +235,24 @@ mod tests {
         assert_eq!(
             check(Kind::Resume, recording()),
             Err(Unavailable::NotPaused)
+        );
+    }
+
+    #[test]
+    fn a_session_is_renamed_before_or_after_recording_but_not_while_bouncing() {
+        assert_eq!(check(Kind::RenameSession, ready_to_record()), Ok(()));
+        assert_eq!(check(Kind::RenameSession, reviewing()), Ok(()));
+        assert_eq!(
+            check(Kind::RenameSession, recording()),
+            Err(Unavailable::NotWhileRecording)
+        );
+        let bouncing = Facts {
+            bouncing: true,
+            ..reviewing()
+        };
+        assert_eq!(
+            check(Kind::RenameSession, bouncing),
+            Err(Unavailable::Bouncing)
         );
     }
 

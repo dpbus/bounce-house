@@ -140,13 +140,12 @@ struct SessionView: View {
             .padding(.top, 26)
             .padding(.bottom, 13)
             .overlay(alignment: .top) {
-                Text(windowTitle)
+                title
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: titleStripHeight, alignment: .leading)
                     .padding(.leading, 84)
-                    .allowsHitTesting(false)
             }
             .background(Pro.toolbar)
             .overlay(alignment: .bottom) {
@@ -154,10 +153,24 @@ struct SessionView: View {
             }
     }
 
-    /// The session, and whether it's recording or being reviewed.
-    private var windowTitle: String {
-        guard let session = snapshot.session else { return "" }
-        return "\(session) - \(snapshot.review == nil ? "Recording" : "Reviewing")"
+    /// The session, which a click renames as in a document's title bar,
+    /// and whether it's recording or being reviewed. The rest of the
+    /// strip still drags the window.
+    @ViewBuilder private var title: some View {
+        @Bindable var model = model
+        if let session = snapshot.session {
+            HStack(spacing: 0) {
+                Button(session) { model.renamingSession = true }
+                    .buttonStyle(.plain)
+                    .allowsHitTesting(model.canRenameSession)
+                    .help("Rename the session")
+                    .popover(isPresented: $model.renamingSession, arrowEdge: .bottom) {
+                        NamePopover(name: session, prompt: "Session name", commit: model.renameSession)
+                    }
+                Text(" - \(snapshot.review == nil ? "Recording" : "Reviewing")")
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private var controls: some View {
@@ -497,20 +510,22 @@ struct TakesList: View {
 /// keeps nothing.
 struct NamePopover: View {
     let name: String
+    let prompt: String
     let commit: (String) -> Void
     @State private var typed: String
     @State private var done = false
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(name: String, commit: @escaping (String) -> Void) {
+    init(name: String, prompt: String = "Take name", commit: @escaping (String) -> Void) {
         self.name = name
+        self.prompt = prompt
         self.commit = commit
         _typed = State(initialValue: name)
     }
 
     var body: some View {
-        TextField("Take name", text: $typed)
+        TextField(prompt, text: $typed)
             .textFieldStyle(.roundedBorder)
             .frame(width: 220)
             .focused($focused)
