@@ -237,7 +237,7 @@ pub fn band_positions(length: usize) -> (usize, usize) {
     )
 }
 
-/// Pro Tools-style linear-in-dB scale: the −45..0 range maps uniformly to the
+/// A DAW-style linear-in-dB scale: the −45..0 range maps uniformly to the
 /// bottom 92% of the bar; the over-0 clip zone gets the top 8%. Anything below
 /// MIN_DB is silent (invisible).
 fn db_to_fraction(db: f32) -> f32 {
