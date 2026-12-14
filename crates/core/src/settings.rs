@@ -17,9 +17,9 @@ impl Default for Settings {
     fn default() -> Self {
         let home = home_dir();
         Self {
-            sessions_dir: home.join("Music/BounceHouse/Sessions"),
-            bounces_dir: home.join("Music/BounceHouse/Bounces"),
-            templates_dir: home.join("Music/BounceHouse/Templates"),
+            sessions_dir: home.join("Music/Bounce House/Sessions"),
+            bounces_dir: home.join("Music/Bounce House/Bounces"),
+            templates_dir: home.join("Music/Bounce House/Templates"),
         }
     }
 }

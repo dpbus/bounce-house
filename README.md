@@ -163,7 +163,7 @@ the roadmap.
 ## Files
 
 ```
-~/Music/BounceHouse/
+~/Music/Bounce House/
 ├── Sessions/<timestamp>/
 │   ├── <timestamp>.bhsession tracks, markers, takes, bounce status; opens the session
 │   ├── tracks/
